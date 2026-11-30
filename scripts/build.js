@@ -9,7 +9,7 @@ import { readdirSync } from 'node:fs'
 const akar = join(dirname(fileURLToPath(import.meta.url)), '..')
 mkdirSync(join(akar, 'app/dist'), { recursive: true })
 // salin mesin komponen (server/komponen.js) ke plugin.js, supaya kanvas & agent memakai logika yang sama
-export function sisipKomponen(akar) { for (const [tanda, sumber] of [['komponen', 'server/komponen.js'], ['pena', 'server/pena.js']]) sisipModul(akar, tanda, sumber) }
+export function sisipKomponen(akar) { for (const [tanda, sumber] of [['komponen', 'server/komponen.js'], ['pena', 'server/pena.js'], ['agen', 'server/agen-visual.js']]) sisipModul(akar, tanda, sumber) }
 function sisipModul(akar, tanda, sumber) {
   const p = join(akar, 'desktop/plugin.js'), plugin = readFileSync(p, 'utf8')
   const isi = readFileSync(join(akar, sumber), 'utf8').replace(/^export /gm, '').trim()
