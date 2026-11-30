@@ -32,7 +32,7 @@ function resetStore() {
     zoom: 0.4, pan: { x: 60, y: 60 }, tool: 'pilih', undo: [], redo: [], lastSnap: 0,
     dirty: false, saving: false, lastMtime: 0, status: '', fase: 'muat', pesan: '',
     img: {}, menu: null, modal: null, present: null, guides: [], ikuti: true, skala: 2, panelKiri: false, panelKanan: true,
-    tema: 'terang', documentBusy: false, robot: true, bot: null, sorot: new Set(), propAb: false, film: true, fokus: false,
+    tema: 'terang', documentBusy: false, robot: true, bot: null, sorot: new Set(), muncul: new Set(), botPlan: null, agenTarget: null, propAb: false, film: true, fokus: false,
     chatConfig: null, chatConfigLoaded: false, chatBusy: false, chatDrawerOpen: false, chatDrawerMin: false,
     chatLog: [], chatHistory: [], chatAbort: null, chatDraft: '', chatAttachments: []
   })
@@ -300,6 +300,68 @@ function lepasInstance(doc, instId, buatId) {
   return doc
 }
 /* </komponen> */
+
+/* <agen> — disalin otomatis dari server/agen-visual.js oleh scripts/build.js, jangan diedit di sini */
+// Animasi kerja agent (sumber tunggal: file ini; scripts/build.js menyalinnya ke desktop/plugin.js).
+// Fungsi murni: target yang sedang disentuh tool, daftar perubahan dokumen, dan tampilan bertahap.
+
+// Bagian yang akan disentuh sebuah panggilan tool (ditulis ke _agen.json supaya kanvas memindai
+// tempat yang benar, bukan elemen acak). null = tool tidak mengubah bagian tertentu.
+function targetDariArgs(alat, args) {
+  const a = args && typeof args === 'object' ? args : {}
+  if (alat === 'kanvas_edit') {
+    if (!Array.isArray(a.ops)) return null
+    const elemen = [], ab = []
+    for (const op of a.ops) {
+      if (!op || typeof op !== 'object') continue
+      for (const id of [op.id, ...(Array.isArray(op.ids) ? op.ids : [])]) if (typeof id === 'string' && id && (op.op !== 'ubah_artboard' && op.op !== 'hapus_artboard')) elemen.push(id)
+      if ((op.op === 'tambah' || op.op === 'artboard') && typeof op.artboard === 'string') ab.push(op.artboard)
+      if ((op.op === 'ubah_artboard' || op.op === 'hapus_artboard') && typeof op.id === 'string') ab.push(op.id)
+    }
+    if (!elemen.length && !ab.length) return null
+    return { artboard: ab[0] || null, elemen: [...new Set(elemen)].slice(0, 40) }
+  }
+  if (['kanvas_dataviz', 'kanvas_resize', 'kanvas_brand'].includes(alat) && typeof a.artboard === 'string') return { artboard: a.artboard, elemen: [] }
+  return null
+}
+
+// Perubahan dari dokumen lama ke baru, urut per artboard: ubah/tambah sesuai urutan tumpukan, lalu hapus.
+function bedaDoc(lama, baru) {
+  const out = []
+  const abLama = new Map((lama?.artboards || []).map(a => [a.id, a]))
+  for (const ab of baru?.artboards || []) {
+    const al = abLama.get(ab.id)
+    if (!al) { out.push({ ab, el: null, jenis: 'artboard' }); continue }
+    if (al.w !== ab.w || al.h !== ab.h || JSON.stringify(al.bg) !== JSON.stringify(ab.bg)) out.push({ ab, el: null, jenis: 'latar' })
+    const peta = new Map(al.elemen.map(e => [e.id, JSON.stringify(e)]))
+    const ada = new Set()
+    for (const e of ab.elemen) {
+      ada.add(e.id)
+      const sl = peta.get(e.id)
+      if (sl === undefined) out.push({ ab, el: e, jenis: 'tambah' })
+      else if (sl !== JSON.stringify(e)) out.push({ ab, el: e, jenis: 'ubah' })
+    }
+    for (const e of al.elemen) if (!ada.has(e.id)) out.push({ ab, el: e, jenis: 'hapus' })
+  }
+  return out
+}
+
+// Elemen yang digambar untuk sebuah artboard selama robot masih bekerja: id di `belum` = belum
+// dikerjakan → tampil versi lama (baru ditambah = belum tampil, akan dihapus = masih tampil).
+function tampilBertahap(abBaru, abLama, belum) {
+  if (!belum || !belum.size) return abBaru.elemen
+  const lama = new Map((abLama?.elemen || []).map(e => [e.id, e]))
+  const out = []
+  const ada = new Set()
+  for (const e of abBaru.elemen) {
+    ada.add(e.id)
+    if (!belum.has(e.id)) out.push(e)
+    else if (lama.has(e.id)) out.push(lama.get(e.id))
+  }
+  for (const e of abLama?.elemen || []) if (!ada.has(e.id) && belum.has(e.id)) out.push(e)
+  return out
+}
+/* </agen> */
 
 /* ---------- GRUP & AUTO-LAYOUT ----------
    Grup = elemen `tipe: "grup"` (bingkai: bisa punya fill, radius, garis, bayangan). Anggotanya elemen biasa dengan
@@ -571,6 +633,8 @@ async function cekAgen() {
   if (!r?.ok) { if (S.agenSibuk) { S.agenSibuk = false; emit() } return }
   let a; try { a = JSON.parse(r.text) } catch { return }
   const sibuk = Date.now() - (a.waktu || 0) < 9000
+  const tgt = sibuk && a.target && a.file === S.file ? a.target : null
+  if (JSON.stringify(tgt) !== JSON.stringify(S.agenTarget)) { S.agenTarget = tgt; emit() }
   if (sibuk !== !!S.agenSibuk) { S.agenSibuk = sibuk; emit() }
   bukaOtomatisBilaPerlu()
   // agent mengerjakan desain lain → kanvas ikut pindah (sekali per desain, kalau "Ikuti agent" aktif & tak ada editan tertunda)
@@ -604,51 +668,48 @@ async function pantau() {
   const lamaAb = S.doc?.artboards.length || 0, lamaDoc = S.doc
   snap()                         // perubahan agent bisa di-undo
   S.doc = d; S.lastMtime = st.mtimeMs; bersihSel()
-  if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, d))
+  if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, d), lamaDoc)
   for (const k of Object.keys(S.img)) if (S.img[k].status === 'gagal') delete S.img[k]
   S.status = 'Updated by agent · ' + new Date().toLocaleTimeString()
   if (S.ikuti && d.artboards.length > lamaAb) { S.ab = d.artboards.at(-1).id; setTimeout(() => fitAb(abAktif()), 30) }
   emit()
 }
 /* ---------- robot pekerja: menunjukkan bagian yang diubah agent ---------- */
-function bedaDoc(lama, baru) {
-  const peta = new Map(), out = []
-  lama.artboards.forEach(ab => ab.elemen.forEach(e => peta.set(e.id, JSON.stringify(e))))
-  for (const ab of baru.artboards) {
-    const abLama = lama.artboards.find(a => a.id === ab.id)
-    if (!abLama) out.push({ ab, el: null, jenis: 'artboard' })
-    else if (abLama.w !== ab.w || abLama.h !== ab.h || JSON.stringify(abLama.bg) !== JSON.stringify(ab.bg)) out.push({ ab, el: null, jenis: 'latar' })
-    for (const e of ab.elemen) {
-      const sl = peta.get(e.id)
-      if (sl === undefined) out.push({ ab, el: e, jenis: 'tambah' })
-      else if (sl !== JSON.stringify(e)) out.push({ ab, el: e, jenis: 'ubah' })
-    }
-  }
-  return out
-}
 function pesanBot({ ab, el, jenis }) {
   if (!el) return jenis === 'artboard' ? `Setting up ${ab.nama}` : `Styling the ${ab.nama} background`
+  if (jenis === 'hapus') return el.tipe === 'teks' ? `Removing “${String(el.teks || '').replace(/\s+/g, ' ').slice(0, 30)}”` : 'Removing element'
   const baru = jenis === 'tambah', t = String(el.teks || '').replace(/\s+/g, ' ')
   if (el.tipe === 'teks') return `${baru ? 'Writing' : 'Editing'} “${t.slice(0, 30)}${t.length > 30 ? '…' : ''}”`
   if (el.tipe === 'gambar') return baru ? 'Placing image' : 'Adjusting image'
   return baru ? 'Drawing shape' : 'Adjusting shape'
 }
 let _botT = null
-function jalankanBot(list) {
+const kurangiGerak = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+function selesaiBot() { S.botPlan = null; S.muncul = new Set() }
+// Robot pekerja: setiap perubahan dipindai dulu di tempatnya, baru versi barunya muncul (sapuan kiri→kanan).
+// Elemen yang belum dikerjakan tetap tampil versi lamanya, jadi pengguna melihat persis bagian mana yang berubah.
+function jalankanBot(list, lamaDoc = null) {
+  clearTimeout(_botT); selesaiBot()
   if (!list.length) return
-  clearTimeout(_botT)
   if (!S.robot) return
-  const q = list.length > 16 ? list.filter((_, i) => i % Math.ceil(list.length / 16) === 0) : list
-  S.sorot = new Set(list.filter(x => x.el).map(x => x.el.id))
+  const animasi = lamaDoc && !kurangiGerak()
+  if (animasi) S.botPlan = { lama: lamaDoc, belum: new Set(list.filter(x => x.el).map(x => x.el.id)) }
+  S.sorot = new Set(list.filter(x => x.el && x.jenis !== 'hapus').map(x => x.el.id))
+  const jeda = Math.max(220, Math.min(820, Math.round(9000 / list.length)))
   let i = 0
   const langkah = () => {
-    if (i >= q.length) {
+    if (i >= list.length) {
+      selesaiBot()
       S.bot = { ...S.bot, mode: 'selesai', pesan: `Done · ${list.length} change${list.length > 1 ? 's' : ''}` }; emit()
       _botT = setTimeout(() => { S.bot = null; S.sorot = new Set(); emit() }, 2600); return
     }
-    const t = q[i++]
-    S.bot = { mode: 'kerja', abId: t.ab.id, elId: t.el?.id || null, pesan: pesanBot(t), n: i, total: q.length }
-    emit(); _botT = setTimeout(langkah, q.length > 8 ? 520 : 820)
+    const t = list[i++]
+    S.bot = { mode: 'kerja', abId: t.ab.id, elId: t.el?.id || null, pesan: pesanBot(t), n: i, total: list.length }
+    emit()
+    _botT = setTimeout(() => {
+      if (S.botPlan && t.el) { S.botPlan.belum.delete(t.el.id); if (t.jenis !== 'hapus') S.muncul.add(t.el.id); emit() }
+      _botT = setTimeout(langkah, Math.round(jeda * 0.45))
+    }, Math.round(jeda * 0.55))
   }
   langkah()
 }
@@ -678,9 +739,10 @@ function targetAgen(sibuk) {
     return { mode: b.mode, ab, el: f && f.ab === ab ? f.el : null }
   }
   if (!sibuk) return null
-  const ab = abAktif(); if (!ab) return null
-  const kandidat = ab.elemen.filter(e => !e.sembunyi && (e.w || 100) < ab.w * 0.95)
-  return { mode: 'mikir', ab, el: kandidat.length ? kandidat[AGEN.tick % kandidat.length] : null }
+  const tgt = S.agenTarget
+  const ab = (tgt?.artboard && abById(tgt.artboard)) || abAktif(); if (!ab) return null
+  const ids = (tgt?.elemen || []).filter(id => { const f = cariEl(id); return f && f.ab === ab })
+  return { mode: 'mikir', ab, el: ids.length ? cariEl(ids[AGEN.tick % ids.length]).el : null }
 }
 function kotakTarget(t) {
   if (!t.el) return { x: t.ab.x, y: t.ab.y, w: t.ab.w, h: t.ab.h }
@@ -2113,22 +2175,23 @@ function FloatingPromptBar() {
           }, '↑'))))
 }
 /* =============== 8. KOMPONEN TAMPILAN =============== */
+const kelasEl = el => [S.sorot.has(el.id) ? 'kv-sorot' : '', S.muncul.has(el.id) ? 'kv-muncul' : ''].filter(Boolean).join(' ') || undefined
 function ElView({ el }) {
   const w = el.w || 100, hh = tinggi(el)
   const st = { position: 'absolute', left: el.x, top: el.y, width: w, height: hh, opacity: el.opacity ?? 1, transform: el.rotasi ? `rotate(${el.rotasi}deg)` : undefined, display: el.sembunyi ? 'none' : undefined, boxSizing: 'border-box' }
   if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
     Object.assign(st, { background: fillCss(el.fill), borderRadius: el.tipe === 'elips' ? '50%' : (el.radius || 0), border: el.garis?.tebal ? `${el.garis.tebal}px solid ${el.garis.warna || '#000'}` : undefined, boxShadow: el.bayangan ? '0 18px 48px rgba(16,22,52,.28)' : undefined })
-    return h('div', { 'data-id': el.id, className: S.sorot.has(el.id) ? 'kv-sorot' : undefined, style: st })
+    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st })
   }
   if (el.tipe === 'teks') {
     if (S.edit === el.id) return null
     const L = layoutTeks(el)
     Object.assign(st, { font: fontStr(el), color: el.warna || '#101634', letterSpacing: (el.spasi || 0) + 'px', textAlign: el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left' })
-    return h('div', { 'data-id': el.id, className: S.sorot.has(el.id) ? 'kv-sorot' : undefined, style: st }, L.lines.map((ln, i) => h('div', { key: i, style: { height: L.lh, lineHeight: L.lh + 'px', whiteSpace: 'pre' } }, ln || '\u200b')))
+    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st }, L.lines.map((ln, i) => h('div', { key: i, style: { height: L.lh, lineHeight: L.lh + 'px', whiteSpace: 'pre' } }, ln || '\u200b')))
   }
   if (el.tipe === 'path') {
     const k = skalaPath(el), gid = 'kvg-' + el.id, sw = el.garis?.tebal ? el.garis.tebal / Math.min(k.sx, k.sy) : 0
-    return h('div', { 'data-id': el.id, className: S.sorot.has(el.id) ? 'kv-sorot' : undefined, style: { ...st, filter: el.bayangan ? 'drop-shadow(0 18px 24px rgba(16,22,52,.28))' : undefined } },
+    return h('div', { 'data-id': el.id, className: kelasEl(el), style: { ...st, filter: el.bayangan ? 'drop-shadow(0 18px 24px rgba(16,22,52,.28))' : undefined } },
       h('svg', { width: '100%', height: '100%', viewBox: `0 0 ${k.vw} ${k.vh}`, preserveAspectRatio: 'none', style: { overflow: 'visible', display: 'block' } },
         isGrad(el.fill) ? h('defs', null, h('linearGradient', { id: gid, ...gradSvg(el.fill) }, el.fill.warna.map((c, i) => h('stop', { key: i, offset: el.fill.warna.length === 1 ? 0 : i / (el.fill.warna.length - 1), stopColor: c })))) : null,
         h('path', { d: String(el.d || ''), fill: isGrad(el.fill) ? `url(#${gid})` : (el.fill || 'none'), fillRule: el.aturan === 'evenodd' ? 'evenodd' : 'nonzero', stroke: sw ? (el.garis.warna || '#101634') : 'none', strokeWidth: sw, strokeLinecap: CAP[el.ujung] || 'round', strokeLinejoin: el.ujung === 'datar' ? 'miter' : 'round' })))
@@ -2136,12 +2199,13 @@ function ElView({ el }) {
   if (el.tipe === 'gambar') {
     const gm = gambar(el.src)
     Object.assign(st, { borderRadius: el.radius || 0, overflow: 'hidden', background: gm ? `center/${el.fit === 'contain' ? 'contain' : 'cover'} no-repeat url("${gm.url}")` : 'repeating-conic-gradient(#e9ebf2 0 25%, #f7f8fb 0 50%) 0 0/24px 24px' })
-    return h('div', { 'data-id': el.id, className: S.sorot.has(el.id) ? 'kv-sorot' : undefined, style: st }, gm ? null : h('div', { className: 'kv-ph' }, S.img[el.src]?.status === 'gagal' ? 'Image not found' : 'Loading image…'))
+    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st }, gm ? null : h('div', { className: 'kv-ph' }, S.img[el.src]?.status === 'gagal' ? 'Image not found' : 'Loading image…'))
   }
   return null
 }
 function AbIsi({ ab }) {
-  return h('div', { style: { position: 'absolute', inset: 0, background: fillCss(ab.bg || '#FFFFFF'), overflow: 'hidden' } }, ab.elemen.map(el => h(ElView, { key: el.id, el })))
+  const els = S.botPlan ? tampilBertahap(ab, S.botPlan.lama.artboards.find(a => a.id === ab.id) || null, S.botPlan.belum) : ab.elemen
+  return h('div', { style: { position: 'absolute', inset: 0, background: fillCss(ab.bg || '#FFFFFF'), overflow: 'hidden' } }, els.map(el => h(ElView, { key: el.id, el })))
 }
 function Thumb({ ab, lebar }) {
   const s = lebar / ab.w
@@ -3366,6 +3430,9 @@ const CSS = `
 .kv-sdot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#ff4d3d,#ff9a3c)}.kv-sdot.on{background:#FF4D3D;animation:kvdenyut 1s ease-in-out infinite}@keyframes kvdenyut{50%{opacity:.3}}
 /* sorot elemen yang diubah agent (tipis, setelah bingkai kerja lewat) */
 .kv-sorot{outline:2px dashed rgba(255,77,61,.55);outline-offset:3px}
+.kv-muncul{animation:kvmuncul .6s cubic-bezier(.22,1,.36,1) both}
+@keyframes kvmuncul{0%{clip-path:inset(0 100% 0 0);filter:blur(5px);opacity:.35}60%{filter:blur(1px);opacity:1}100%{clip-path:inset(0 0 0 0);filter:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.kv-muncul{animation:none}}
 /* pindaian artboard */
 .kv-scan{position:absolute;pointer-events:none;overflow:hidden;z-index:3}
 .kv-scan-band{position:absolute;left:0;right:0;height:38%;top:-38%;background:linear-gradient(180deg,rgba(255,77,61,0) 0%,rgba(255,77,61,.05) 55%,rgba(255,122,61,.16) 100%);border-bottom:var(--t) solid #FF4D3D;box-shadow:0 0 calc(var(--t)*14) rgba(255,77,61,.55);animation:kvscan 2.6s cubic-bezier(.45,0,.55,1) infinite}

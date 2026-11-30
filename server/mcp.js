@@ -6,6 +6,7 @@ import { join, dirname, resolve, extname, basename, relative, sep, isAbsolute } 
 import { fileURLToPath } from 'node:url'
 import { readdirSync as daftarFile } from 'node:fs'
 import { RUANG, siapkanRuang, jalur, bacaDesain, tulisDesain, tandaiAgen, aktif } from './ruang.js'
+import { targetDariArgs } from './agen-visual.js'
 import { mulaiStudio, bukaDiOS, salinKeFolder } from './studio.js'
 import { terapkanOps, desainBaru, normalisasi, PRESET, cariIkon, dataIkon } from './ops.js'
 import { render } from './render.js'
@@ -595,7 +596,7 @@ export function callKanvasTool(name, args = {}, { studio: studioRef = null, sile
     OVERRIDE_STUDIO = studioRef || null
     OVERRIDE_SILENT = !!silentOpen
     const f = args?.file
-    tandaiAgen(alat.name, f)
+    tandaiAgen(alat.name, f, targetDariArgs(alat.name, args))
     try {
       const result = await alat.run(args || {})
       if (!['kanvas_create', 'kanvas_edit', 'kanvas_resolve_comment', 'kanvas_brand', 'kanvas_resize', 'kanvas_campaign', 'kanvas_dataviz', 'kanvas_presentation'].includes(alat.name)) tandaiAgen(alat.name, f)
@@ -645,7 +646,7 @@ async function tangani(m) {
     const alat = ALAT.find(t => t.name === m.params?.name)
     if (!alat) return { content: [teks('Unknown tool: ' + m.params?.name)], isError: true }
     const f = m.params.arguments?.file
-    tandaiAgen(alat.name, f)
+    tandaiAgen(alat.name, f, targetDariArgs(alat.name, m.params.arguments))
     try { const result = await alat.run(m.params.arguments || {}); if (!['kanvas_create', 'kanvas_edit', 'kanvas_resolve_comment', 'kanvas_brand', 'kanvas_resize', 'kanvas_campaign', 'kanvas_dataviz', 'kanvas_presentation'].includes(alat.name)) tandaiAgen(alat.name, f); return Array.isArray(result) ? { content: result } : result }
     catch (e) { return { content: [teks('Error: ' + e.message)], isError: true } }
   }

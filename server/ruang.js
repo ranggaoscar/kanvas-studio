@@ -67,7 +67,7 @@ export function tulisDesain(file, doc) {
 
 // sinyal "agent sedang bekerja" untuk bar agent di UI
 const AGEN = () => join(RUANG, '_agen.json')   // di akar ruang kerja (folder ber-titik bisa ditolak panel Hermes)
-export function tandaiAgen(alat, file) { try { writeFileSync(AGEN(), JSON.stringify({ waktu: Date.now(), alat, file })) } catch {} }
+export function tandaiAgen(alat, file, target = null) { try { writeFileSync(AGEN(), JSON.stringify({ waktu: Date.now(), alat, file, ...(target ? { target } : {}) })) } catch {} }
 export function statusAgen() {
   try { const a = JSON.parse(readFileSync(AGEN(), 'utf8')); return { sibuk: Date.now() - a.waktu < 9000, alat: a.alat, file: a.file, waktu: a.waktu } } catch { return { sibuk: false } }
 }
