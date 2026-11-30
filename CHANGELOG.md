@@ -3,6 +3,10 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.5.1]
+
+- Canvas: the agent animation scans the exact part a tool is editing (tools now send their target in _agen.json) instead of cycling random elements, and changed elements are revealed one by one — old version until the scan reaches it, then the new one wipes in. Respects prefers-reduced-motion.
+
 ## [0.5.0]
 
 - **Creative Reports & Editable Auto-Chart Engine:** added deterministic `analyzeTabularData(sheet)` profiler (`server/xlsx.js`, `server/presentation.js`) that auto-detects time vs category dimensions and numeric metrics (`Rp`/currency, percent, target vs actual, variance), computes executive KPIs & insights, and inserts 100% native editable charts (`bar`/`line`, sorted `hbar`, `donut` ≤ 6 categories via `server/dataviz.js` with responsive A4/split geometry and 60-30-10 tonal palettes). Upgraded `buildAdminReportDoc()` and `import_xlsx { create_report: true }` (`buildReportFromSheets()`) with dynamic editorial covers (signal stripes + dark Hero KPI Bento), 62/38 Split Visual Insight pages with automatic insight cards, and characterful paginated data tables with tabular right-aligned numbers, positive/negative variance cues, prominent summary total rows, and automatic WCAG AA text contrast across lenses and Brand Kits.
