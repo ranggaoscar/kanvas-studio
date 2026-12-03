@@ -159,6 +159,7 @@ export function terapkanOps(asli, ops, { auto_heal = false } = {}) {
   if (!Array.isArray(ops) || !ops.length) salah('ops must be an array with at least 1 operation')
   const doc = JSON.parse(JSON.stringify(asli)), healed = auto_heal ? backfillIds(doc) : []
   normalisasi(doc)
+  const awal = new Map(doc.artboards.flatMap(ab => ab.elemen.map(e => [e.id, JSON.stringify(e)])))
   const pakai = semuaId(doc), hasil = [], instanceIds = new Set(doc.artboards.flatMap(ab => ab.elemen.filter(e => e.salinan).map(e => e.id)))
   let sebelum = JSON.parse(JSON.stringify(doc)), pending = false, seq = 0
   const buatId = (p, used, missing, ab) => {
@@ -274,7 +275,11 @@ export function terapkanOps(asli, ops, { auto_heal = false } = {}) {
     } catch (e) { throw new Error(`${tag}: ${e.message}`) }
   })
   catatTimpaan(doc, sebelum)
-  if (auto_heal) healed.push(...heal(doc))
+  if (auto_heal) {
+    // Taste repairs are scoped to what this batch added or changed, never to untouched user work.
+    const touched = new Set(doc.artboards.flatMap(ab => ab.elemen.filter(e => awal.get(e.id) !== JSON.stringify(e)).map(e => e.id)))
+    healed.push(...heal(doc, { touched }))
+  }
   sinkronKomponen(doc)
   for (const ab of doc.artboards) ab.elemen = urutPohon(ab.elemen)
   return { doc, hasil, ...(auto_heal ? { healed } : {}) }

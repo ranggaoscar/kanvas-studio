@@ -2,6 +2,7 @@
 // Zero browser or network calls: checks schema, bounds, line-height, wall-of-text,
 // visual balance & focal hierarchy, 60-30-10 color discipline, and spacing rhythm.
 import { resolveLayout, layoutTeksServer } from './layout.js'
+import { tasteSaran } from './taste.js'
 
 const TIPE = new Set(['teks', 'kotak', 'elips', 'gambar', 'path', 'grup'])
 
@@ -211,6 +212,8 @@ export function fastQa(doc) {
         saran.push(`${label} erratic auto-layout gaps (${[...tataJarak].sort((a, b) => a - b).slice(0, 5).join(', ')}px); standardize to a 4/8px scale.`)
       }
     }
+
+    saran.push(...tasteSaran(ab, label))
 
     const issues = masalah.length - awalM, suggestions = saran.length - awalS
     metrik.push({

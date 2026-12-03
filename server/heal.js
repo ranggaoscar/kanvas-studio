@@ -1,5 +1,6 @@
 // Opt-in repairs only: preserve copy, existing IDs, and intentional layout.
 import { layoutTeksServer, resolveLayout } from './layout.js'
+import { tasteHeal } from './taste.js'
 
 const MAX_NUDGE = 8 // px; larger excursions may be intentional
 const clamp = (n, max) => Math.max(0, Math.min(n, max))
@@ -23,7 +24,11 @@ export function backfillIds(doc) {
   return healed
 }
 
-export function heal(doc) {
+/**
+ * @param {object} doc
+ * @param {{touched?: Set<string>}} [opts] ids added/changed by the current edit; taste repairs run only on these
+ */
+export function heal(doc, { touched } = {}) {
   const healed = backfillIds(doc)
   for (const ab of doc.artboards) {
     const byId = new Map(ab.elemen.map(e => [e.id, e])), dirty = new Set()
@@ -69,6 +74,7 @@ export function heal(doc) {
       resolveLayout({ artboards: [{ ...ab, elemen: subtree }] })
       for (const root of roots) healed.push({ artboard: ab.id, id: root.id, rule: 'reflow' })
     }
+    if (touched?.size) tasteHeal(ab, touched, (id, rule) => healed.push({ artboard: ab.id, id, rule }))
   }
   return healed
 }
