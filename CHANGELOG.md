@@ -3,6 +3,12 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.5.2]
+
+- Data viz: charts take their colours from the slide accent (one hue, tonal steps, the highlighted bar in full accent) instead of a rainbow palette.
+- Taste lint: fast QA now suggests fixes for common machine-made tells (emoji used as icons, card inside card, centred multi-line body text, more than 3 font families). Suggestions only; nothing is changed.
+- Auto-heal: text the current edit touched that is unreadable on a known solid backdrop is lifted to WCAG AA, keeping its hue. Text over images, shapes, translucent fills, watermarks and component instances is left alone, and untouched elements are never changed.
+
 ## [0.5.1]
 
 - Canvas: the agent animation scans the exact part a tool is editing (tools now send their target in _agen.json) instead of cycling random elements, and changed elements are revealed one by one — old version until the scan reaches it, then the new one wipes in. Respects prefers-reduced-motion.
