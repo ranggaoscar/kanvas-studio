@@ -3,8 +3,20 @@
 // for bar, hbar, line, donut, table, and process/flow diagram visuals — rendering identically
 // across Canvas 2D, SVG, PDF, PNG, and editable PPTX.
 
-const DEFAULT_SERIES = ['#E03E2D', '#1D4ED8', '#047857', '#D97706', '#7C3AED', '#0F766E']
-const DARK_SERIES = ['#FF6B4A', '#60A5FA', '#34D399', '#FBBF24', '#C084FC', '#2DD4BF']
+// No rainbow fallback: charts get one decisive accent plus tones of the page's own ink,
+// so they inherit the art-direction lens (warm newsprint greys stay warm, slate stays cool).
+const DEFAULT_ACCENT = '#E03E2D'
+const DARK_DEFAULT_ACCENT = '#FF6B4A'
+// Series recipe, in order: [source, amount mixed toward the background].
+// 'accent' = the lens/brand accent, 'ink' = the text colour of the chart theme.
+const TONAL_STEPS = [
+  ['accent', 0],
+  ['ink', 0],
+  ['accent', 0.5],
+  ['ink', 0.45],
+  ['ink', 0.65],
+  ['ink', 0.8]
+]
 
 function hexToRgb(c) {
   let s = String(c || '').trim().replace(/^#/, '')
@@ -47,25 +59,79 @@ function fmtVal(v, unit = '') {
   return unit ? `${s}${unit}` : s
 }
 
+function mixHex(aHex, bHex, t) {
+  const a = hexToRgb(aHex), b = hexToRgb(bHex)
+  if (!a || !b) return aHex
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase()
+}
+
+/** Accent + ink tones (TONAL_STEPS), deduplicated, accent kept ≥3:1 against the background. */
+export function tonalSeries({ accent, ink, bg }) {
+  const solidBg = typeof bg === 'string' ? bg : (Array.isArray(bg?.warna) ? bg.warna[0] : '#FFFFFF')
+  const a = ensureInkContrast(accent, solidBg, 3)
+  const out = TONAL_STEPS.map(([src, t]) => mixHex(src === 'accent' ? a : ink, solidBg, t).toUpperCase())
+  return [...new Set(out)]
+}
+
+function rgbToHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2
+  const s = mx === mn ? 0 : (l > 0.5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn))
+  return { s, l }
+}
+
+/**
+ * The accent the artboard is already using: the most prominent chromatic colour
+ * (weighted by area) among shape fills, strokes and text ink. Full-bleed backgrounds
+ * and the artboard bg itself are ignored, so a chart never disappears into its slide.
+ */
+export function inferArtboardAccent(ab) {
+  if (!ab || !Array.isArray(ab.elemen)) return null
+  const W = Number(ab.w) || 0, H = Number(ab.h) || 0
+  const bgHex = String(typeof ab.bg === 'string' ? ab.bg : (ab.bg?.warna?.[0] || '')).toUpperCase()
+  const weight = new Map()
+  const add = (c, w) => {
+    const hex = typeof c === 'string' ? c.trim().toUpperCase() : (Array.isArray(c?.warna) ? String(c.warna[0]).toUpperCase() : '')
+    const rgb = hexToRgb(hex)
+    if (!rgb || hex === bgHex || hex.replace(/^#/, '').length !== 6) return
+    const { s, l } = rgbToHsl(rgb)
+    if (s < 0.35 || l < 0.18 || l > 0.82) return
+    const key = hex.startsWith('#') ? hex : '#' + hex
+    weight.set(key, (weight.get(key) || 0) + w)
+  }
+  for (const el of ab.elemen) {
+    const w = Math.max(1, Number(el.w) || 0), h = Math.max(1, Number(el.h) || 0)
+    const fullBleed = W && H && w * h >= W * H * 0.8
+    if (el.tipe === 'teks') add(el.warna, Math.max(1, String(el.teks || '').length) * (Number(el.ukuran) || 16) ** 2 * 0.5)
+    else if (!fullBleed) add(el.fill, w * h)
+    if (el.garis?.warna) add(el.garis.warna, (w + h) * (Number(el.garis.tebal) || 1))
+  }
+  let best = null, bestW = 0
+  for (const [hex, w] of weight) if (w > bestW) { best = hex; bestW = w }
+  return best
+}
+
 export function resolveVizTheme({ abBg = '#FFFFFF', brand = null, theme = {} } = {}) {
   const dark = isDarkBg(abBg)
   const bc = brand?.colors || {}, bf = brand?.fonts || {}
-  const basePalette = [
+  const bg = theme.bg || (dark ? '#161B26' : '#FFFFFF')
+  const text = theme.text || bc.text || (dark ? '#F8FAFC' : '#0F172A')
+  const accent = theme.accent || bc.accent || bc.primary || (Array.isArray(theme.palette) && theme.palette[0]) || (dark ? DARK_DEFAULT_ACCENT : DEFAULT_ACCENT)
+  const explicit = [
     ...(Array.isArray(theme.palette) ? theme.palette : []),
-    theme.accent,
-    bc.accent, bc.primary, bc.secondary,
-    ...(Array.isArray(bc.palette) ? bc.palette : []),
-    ...(dark ? DARK_SERIES : DEFAULT_SERIES)
+    bc.secondary,
+    ...(Array.isArray(bc.palette) ? bc.palette : [])
   ].filter(Boolean)
-  const palette = [...new Set(basePalette)]
+  // An explicit palette (theme or Brand Kit) is honoured as given; tonal steps only pad it.
+  const palette = [...new Set([...(explicit.length ? [accent, ...explicit] : []), ...tonalSeries({ accent, ink: text, bg: abBg })])]
   return {
     dark,
-    bg: theme.bg || (dark ? '#161B26' : '#FFFFFF'),
+    bg,
     surface: theme.surface || bc.surface || (dark ? '#1E2534' : '#F4F5F8'),
-    text: theme.text || bc.text || (dark ? '#F8FAFC' : '#0F172A'),
+    text,
     muted: theme.muted || bc.muted || (dark ? '#94A3B8' : '#475569'),
     rule: theme.rule || (dark ? '#2D3748' : '#DCE2EA'),
-    accent: theme.accent || bc.accent || bc.primary || palette[0],
+    accent,
     palette,
     displayFont: theme.displayFont || bf.display || 'Plus Jakarta Sans',
     bodyFont: theme.bodyFont || bf.body || 'Inter',

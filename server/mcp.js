@@ -17,7 +17,7 @@ import { DIRECTIONS, buildArtDirection, listDirectionsSummary } from './design-i
 import { listBrands, getBrand, saveBrand, setDefaultBrand, deleteBrand, importBrandAsset, applyBrandToDoc } from './brand.js'
 import { smartResizeArtboard } from './resize.js'
 import { buildCampaignDoc } from './campaign.js'
-import { buildDataVizElement } from './dataviz.js'
+import { buildDataVizElement, inferArtboardAccent } from './dataviz.js'
 import { buildPresentationDoc } from './presentation.js'
 import { exportDocToPptx } from './pptx.js'
 import { exportArtboardToCode } from './codegen.js'
@@ -355,8 +355,15 @@ const ALAT = [
       const cur = bacaDesain(f)
       const ab = a.artboard ? cur.artboards.find(x => x.id === a.artboard) : cur.artboards.at(-1)
       if (!ab) throw new Error(a.artboard ? `Artboard "${a.artboard}" not found.` : 'Document has no artboards.')
-      const brand = a.brand ? getBrand(a.brand) : (cur.brand ? getBrand(cur.brand) : getBrand())
-      const vizEl = buildDataVizElement(a, { abBg: ab.bg, brand })
+      let brand = a.brand ? getBrand(a.brand) : (cur.brand ? getBrand(cur.brand) : getBrand())
+      let opts = a
+      // No explicit theme colours or Brand Kit on this design: follow the accent the slide already uses (its lens),
+      // keeping only the default Brand Kit's fonts so its colours don't fight the art direction.
+      if (!a.brand && !cur.brand && !a.theme?.accent && !Array.isArray(a.theme?.palette)) {
+        const accent = inferArtboardAccent(ab)
+        if (accent) { opts = { ...a, theme: { ...(a.theme || {}), accent } }; if (brand) brand = { ...brand, colors: {} } }
+      }
+      const vizEl = buildDataVizElement(opts, { abBg: ab.bg, brand })
       const { doc, hasil } = terapkanOps(cur, [{ op: 'tambah', artboard: ab.id, elemen: vizEl }])
       tulisDesain(f, doc); tandaiAgen('kanvas_dataviz', f); await bukaStudio(false, f)
       return [teks(`Added ${a.type} dataviz to ${f} (${ab.id}):\n- ${hasil.join('\n- ')}\nTip: run kanvas_view to verify proportions and legibility.`)]
