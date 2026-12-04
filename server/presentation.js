@@ -3,9 +3,9 @@
 // Reports (cover, KPI + chart, paginated zebra-striped tables, conclusions/actions) — powered by
 // Design Intelligence, Brand Kit, native Data Visualization, and editable PPTX/PDF export.
 import { PRESET, normalisasi } from './ops.js'
-import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS } from './design-intelligence.js'
-import { buildDataVizElement } from './dataviz.js'
-import { resolveLayout } from './layout.js'
+import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS, DECK_THEMES, themeForLens } from './design-intelligence.js'
+import { buildDataVizElement, tonalSeries } from './dataviz.js'
+import { resolveLayout, layoutTeksServer } from './layout.js'
 import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
 
 export { analyzeTabularData }
@@ -752,6 +752,60 @@ export function chooseVisualType(slide = {}) {
   return 'narrative'
 }
 
+function tint(a, b, amount) {
+  const start = hexRgb(a), end = hexRgb(b)
+  return '#' + start.map((v, i) => Math.round(v + (end[i] - v) * amount).toString(16).padStart(2, '0')).join('').toUpperCase()
+}
+
+function pagePalette(theme, dark) {
+  const bg = dark ? theme.dark : theme.light, text = dark ? theme.light : theme.dark
+  return { bg, text, accent: theme.accent, surface: dark && theme.darkSurface || tint(bg, text, .055), muted: tint(text, bg, .25), rule: tint(bg, text, .22) }
+}
+
+// Use the same series colours when composing a deck and when adding a chart later.
+export function deckChartOptions(opts, theme) {
+  const palette = tonalSeries({ accent: theme.accent, ink: theme.text, bg: theme.bg })
+  const paint = (point, i) => ({ ...point, color: opts.highlightIndex != null && !opts.series?.length
+    ? (i === opts.highlightIndex ? palette[0] : palette.at(-1)) : palette[i % palette.length] })
+  return { ...opts, theme: { ...opts.theme, ...theme, palette },
+    ...(Array.isArray(opts.data) ? { data: opts.data.map(paint) } : {}),
+    ...(Array.isArray(opts.series) ? { series: opts.series.map(paint) } : {}) }
+}
+
+// Use reserved slots, not character counts. Keep complete copy, and fail explicitly
+// when a slide is too dense to fit at a readable size instead of silently clipping it.
+function fitDeckText(doc) {
+  for (const ab of doc.artboards) {
+    for (let pass = 0; pass < 12; pass++) {
+      resolveLayout({ artboards: [ab] })
+      let changed = false
+      const els = ab.elemen, byId = new Map(els.map(e => [e.id, e]))
+      for (const e of els.filter(el => el.tipe === 'teks' && el.teks)) {
+        const parent = byId.get(e.induk)
+        let bottom = ab.h - 12
+        // A fixed card bounds its contents, even if an inner group hugs its text.
+        for (let p = parent; p; p = byId.get(p.induk)) if (p.h && p.tinggi !== 'peluk') bottom = Math.min(bottom, p.y + p.h - 4)
+        for (let zone = e; zone; zone = byId.get(zone.induk)) {
+          if (byId.get(zone.induk)?.tata) continue // flow places siblings after the measured text
+          for (const other of els) {
+            if (other.induk !== zone.induk || other.y <= zone.y || other.x >= e.x + e.w || other.x + other.w <= e.x) continue
+            bottom = Math.min(bottom, other.y - 4)
+          }
+        }
+        const slot = bottom - e.y
+        const m = layoutTeksServer({ ...e, w: e.w * .94 })
+        if (m.lw <= e.w * .97 && m.h <= slot) continue
+        if (e.ukuran <= 12) throw new Error(`Slide ${ab.id}: split the content of ${e.id} across slides; it cannot fit legibly.`)
+        e.ukuran = Math.max(12, Math.floor(e.ukuran * Math.min(.94, e.w * .94 / m.lw, Math.sqrt(Math.max(1, slot) / m.h))))
+        changed = true
+      }
+      if (!changed) break
+      if (pass === 11) throw new Error(`Slide ${ab.id}: split the content across slides; layout did not converge.`)
+    }
+  }
+  resolveLayout(doc)
+}
+
 export function buildPresentationDoc({
   judul = 'Presentation',
   subtitle = '',
@@ -759,6 +813,7 @@ export function buildPresentationDoc({
   date = '',
   slides = [],
   style = '',
+  gaya = '', tema = '',
   brand = null,
   ukuran = 'slide',
   preset = '',
@@ -779,11 +834,12 @@ export function buildPresentationDoc({
     })
   }
   const [W, H] = PRESET[fmt] || [1920, 1080]
-  const ad = buildArtDirection({ brief: `${judul} ${subtitle} presentation deck`, style, format: ukuran, w: W, h: H, brand })
-  const palette = ad.palette
-  const fonts = ad.fonts[0]
-  const accent = palette.accent || palette.primary || '#E03E2D'
-  const rule = palette.rule || palette.muted || '#CBD5E1'
+  if (tema && !Object.hasOwn(DECK_THEMES, tema)) throw new Error(`Unknown presentation theme: ${tema}`)
+  const hint = gaya || style
+  const ad = buildArtDirection({ brief: `${judul} ${subtitle} presentation deck`, style: hint || DECK_THEMES[tema]?.lens, format: ukuran, w: W, h: H, brand })
+  const themeId = tema || (Object.hasOwn(DECK_THEMES, hint) ? hint : themeForLens(ad.direction))
+  const theme = DECK_THEMES[themeId]
+  const fonts = brand?.fonts ? ad.fonts[0] : { display: theme.display, body: 'Arial', mono: 'Consolas' }
   const radius = brand?.style?.radius ?? (ad.direction === 'brutalism' ? 0 : ad.direction === 'swiss-editorial' || ad.direction === 'luxury-minimalism' ? 4 : 14)
   const strokeW = brand?.style?.strokeWidth ?? (ad.direction === 'brutalism' ? 3.5 : 1)
   const grid = scaleSystem(W, H, ad.direction === 'luxury-minimalism' ? 0.095 : 0.07)
@@ -797,6 +853,11 @@ export function buildPresentationDoc({
     const pfx = `s${idx + 1}`
     const visual = chooseVisualType(sl)
     const type = chartTypes.has(visual) ? 'chart' : visual
+    const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
+    const palette = brand?.colors && !tema ? ad.palette : pagePalette(theme, dark)
+    const accent = palette.accent, rule = palette.rule || palette.muted
+    const inkAccent = ensureTextContrast(accent, palette.surface || palette.bg)
+    const vizTheme = { ...palette, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
     const els = []
     const contentTop = my + 16
     const bodyTop = my + 178
@@ -813,10 +874,13 @@ export function buildPresentationDoc({
       els.push({ id: `${pfx}_hr`, tipe: 'kotak', x: mx, y: bodyTop - 22, w: 96, h: 4, fill: accent, radius: 0 })
     }
 
-    if (type === 'cover') {
+    if (type === 'cover' || type === 'divider') {
+      // A cropped architectural section: a single editorial mark, kept outside the title column.
+      const markW = Math.round(cw * .19), markH = Math.round(H * .57), mx2 = W - mx - markW
+      els.push({ tipe: 'path', nama: 'Section mark', x: mx2, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
       if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my, w: 88, h: 88, src: logoSrc, fit: 'contain' })
       if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: Math.round(cw * 0.75), teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
-      els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.30), w: Math.round(cw * 0.82), teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.0, spasi: -2.5 })
+      els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.30), w: Math.round(cw * 0.73), teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
       if (sl.body || subtitle) {
         els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.round(cw * 0.65), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
       }
@@ -825,6 +889,15 @@ export function buildPresentationDoc({
         els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: cw, h: 1, fill: rule, radius: 0 })
         els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: cw, teks: meta, font: fonts.mono, ukuran: 18, tebal: 600, warna: palette.muted, lh: 1.2 })
       }
+    } else if (type === 'bento' || (type === 'stats' && sl.metrics?.length === 4)) {
+      pushHeader()
+      const gap = 24, w = Math.floor((cw - gap) / 2), h = Math.floor((bodyH - gap - (sl.body ? 100 : 20)) / 2)
+      const cards = sl.cards || sl.metrics || []
+      if (!cards.length || cards.length > 4) throw new Error('A bento slide needs 1–4 cards or metrics.')
+      cards.forEach((c, i) => els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x: mx + i % 2 * (w + gap), y: bodyTop + Math.floor(i / 2) * (h + gap), w, h, fill: i ? palette.surface : palette.text, radius,
+        tata: { arah: 'kolom', jarak: 10, padding: 28, rata: 'regang', sebar: 'tengah' },
+        anak: [[c.value, 58], [c.title || c.label, 30], [c.detail || c.body, 21]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 28 ? fonts.display : fonts.body, ukuran: size, tebal: size > 28 ? 700 : 400, warna: i ? palette.text : palette.bg, lh: 1.2 })) }))
+      if (sl.body) els.push({ tipe: 'teks', x: mx, y: bodyBottom - 76, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, warna: palette.text })
     } else if (type === 'stats') {
       pushHeader()
       const metrics = Array.isArray(sl.metrics) && sl.metrics.length ? sl.metrics.slice(0, 4) : [{ value: '—', label: 'Metric' }]
@@ -849,8 +922,7 @@ export function buildPresentationDoc({
       pushHeader()
       const hasNote = Boolean(sl.body || (Array.isArray(sl.bullets) && sl.bullets.length))
       const vizW = hasNote ? Math.round(cw * 0.68) : cw
-      const vizTheme = { displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono, ...(sl.chart.theme || {}) }
-      const vizEl = buildDataVizElement({ ...sl.chart, type: visual, theme: vizTheme, x: mx, y: bodyTop + 12, w: vizW, h: bodyH - 24 }, { abBg: palette.bg, brand })
+      const vizEl = buildDataVizElement({ ...deckChartOptions(sl.chart, { ...vizTheme, fullLabels: true }), type: visual, x: mx, y: bodyTop + 12, w: vizW, h: bodyH - 24 }, { abBg: palette.bg, brand })
       els.push(vizEl)
       if (hasNote) {
         const rx = mx + vizW + 40, rw = cw - vizW - 40
@@ -870,11 +942,11 @@ export function buildPresentationDoc({
       }
     } else if (type === 'table' && sl.table) {
       pushHeader()
-      els.push(buildDataVizElement({ type: 'table', ...sl.table, x: mx, y: bodyTop + 16, w: cw }, { abBg: palette.bg, brand }))
+      els.push(buildDataVizElement({ type: 'table', theme: vizTheme, ...sl.table, x: mx, y: bodyTop + 16, w: cw }, { abBg: palette.bg, brand }))
     } else if ((type === 'timeline' || type === 'diagram') && (sl.nodes || sl.steps)) {
       pushHeader()
       const nodes = (sl.nodes || sl.steps).map((s, i) => typeof s === 'string' ? { badge: String(i + 1).padStart(2, '0'), title: s } : s)
-      els.push(buildDataVizElement({ type: 'diagram', nodes, direction: sl.direction || 'horizontal', x: mx, y: bodyTop + 28, w: cw, h: Math.min(420, bodyH - 40) }, { abBg: palette.bg, brand }))
+      els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', x: mx, y: bodyTop + 28, w: cw, h: bodyH - 40 }, { abBg: palette.bg, brand }))
     } else if (type === 'split') {
       pushHeader()
       const leftW = Math.round(cw * 0.54), rightX = mx + leftW + 48, rightW = cw - leftW - 48
@@ -949,22 +1021,18 @@ export function buildPresentationDoc({
     artboards.push({
       id: `a${idx + 1}`,
       nama: String(sl.name || sl.heading || `Slide ${idx + 1}`).slice(0, 48),
+      vizTheme,
       x: idx * (W + 160),
       y: 0,
       w: W,
       h: H,
       bg: palette.bg,
       ...(sl.notes ? { catatan: String(sl.notes) } : {}),
-      elemen: flatten(els, null, [], { n: 0 }, pfx)
+      elemen: flatten(els, null, [], { n: 0 }, pfx).map(e => e.tipe === 'teks' && e.warna === accent ? { ...e, warna: inkAccent } : e)
     })
   })
 
-  const doc = normalisasi({
-    versi: 1,
-    judul,
-    ...(brand ? { brand: brand.id } : {}),
-    artboards
-  })
-  resolveLayout(doc)
-  return { doc, direction: ad.direction, slideCount: artboards.length }
+  const doc = normalisasi({ versi: 1, judul, tema: themeId, ...(brand ? { brand: brand.id } : {}), artboards })
+  fitDeckText(doc)
+  return { doc, tema: themeId, direction: ad.direction, slideCount: artboards.length }
 }

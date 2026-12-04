@@ -22,6 +22,20 @@ const DEFAULT_BLUEPRINT = {
   ]
 }
 
+// Presentation themes are colour systems, not additional art-direction lenses.
+export const DECK_THEMES = {
+  'midnight-amber': { lens: 'luxury-minimalism', dark: '#0F172A', light: '#F8F5EE', accent: '#F59E0B', display: 'Georgia' },
+  'forest-terracotta': { lens: 'editorial-product', dark: '#16362C', light: '#F6F3EC', accent: '#C85A32', display: 'Georgia' },
+  'swiss-editorial': { lens: 'swiss-editorial', dark: '#111634', light: '#F5F2EB', accent: '#D93829', display: 'Arial' },
+  'obsidian-lime': { lens: 'experimental', dark: '#0B0D14', darkSurface: '#161B26', light: '#EFF2E9', accent: '#C6F432', display: 'Arial' },
+  'corporate-slate': { lens: 'corporate-premium', dark: '#0F2942', light: '#FAF9F6', accent: '#0D8A88', display: 'Arial' }
+}
+
+export function themeForLens(lens) {
+  return Object.keys(DECK_THEMES).find(k => DECK_THEMES[k].lens === lens) ||
+    (lens === 'cinematic' ? 'midnight-amber' : lens === 'brutalism' ? 'obsidian-lime' : 'corporate-slate')
+}
+
 export const DIRECTIONS = {
   'swiss-editorial': {
     id: 'swiss-editorial',

@@ -3,6 +3,11 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.6.0]
+
+- Presentations: five editorial colour systems (`tema`), automatic selection by lens (`gaya` or `style`), dark chapter pages and light data pages. Native charts inherit the slide palette, including charts added later.
+- Added editable 2×2 bento and section-divider layouts and width-aware text fitting. Existing A4 report generation stays separate.
+
 ## [0.5.2]
 
 - Data viz: charts take their colours from the slide accent (one hue, tonal steps, the highlighted bar in full accent) instead of a rainbow palette.

@@ -135,7 +135,9 @@ export function resolveVizTheme({ abBg = '#FFFFFF', brand = null, theme = {} } =
     palette,
     displayFont: theme.displayFont || bf.display || 'Plus Jakarta Sans',
     bodyFont: theme.bodyFont || bf.body || 'Inter',
-    monoFont: theme.monoFont || bf.mono || 'IBM Plex Mono'
+    monoFont: theme.monoFont || bf.mono || 'IBM Plex Mono',
+    // Presentation layout owns the final measured fit; standalone charts retain compact labels.
+    label: theme.fullLabels ? s => String(s ?? '') : clipText
   }
 }
 
@@ -151,12 +153,12 @@ function headerNodes(x, y, w, { title, subtitle }, T, compact = false) {
   const titleSz = compact ? 18 : 26
   const subSz = compact ? 13 : 16
   if (title) {
-    const tStr = clipText(title, compact ? 38 : 68)
+    const tStr = T.label(title, compact ? 38 : 68)
     nodes.push({ tipe: 'teks', nama: 'Chart Title', x, y: cy, w, teks: tStr, font: T.displayFont, ukuran: titleSz, tebal: 700, warna: T.text, lh: 1.15 })
     cy += Math.ceil(titleSz * 1.15) + 6
   }
   if (subtitle) {
-    const sStr = clipText(subtitle, compact ? 48 : 88)
+    const sStr = T.label(subtitle, compact ? 48 : 88)
     nodes.push({ tipe: 'teks', nama: 'Chart Subtitle', x, y: cy, w, teks: sStr, font: T.bodyFont, ukuran: subSz, tebal: 400, warna: T.muted, lh: 1.25 })
     cy += Math.ceil(subSz * 1.25) + 6
   }
@@ -208,8 +210,8 @@ function buildBarChart(opts, T) {
     nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: bx, y: by, w: barW, h: bh, radius: compact ? 4 : 6, fill: color, opacity: highlightIndex != null && !isHi ? 0.65 : 1 })
     const lx = Math.round(plotX + idx * slotW + (slotW - lblW) / 2)
     const valY = Math.max(nextY, by - Math.ceil(valSz * 1.2) - 6)
-    nodes.push({ tipe: 'teks', nama: `Value ${d.label}`, x: lx, y: valY, w: lblW, teks: clipText(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: valSz, tebal: isHi ? 700 : 600, warna: isHi ? hiInk : T.text, rata: 'tengah', lh: 1.15 })
-    nodes.push({ tipe: 'teks', nama: `Label ${d.label}`, x: lx, y: plotY + plotH + 10, w: lblW, teks: clipText(d.label, maxLblChars), font: T.bodyFont, ukuran: lblSz, tebal: isHi ? 700 : 600, warna: isHi ? T.text : T.muted, rata: 'tengah', lh: 1.15 })
+    nodes.push({ tipe: 'teks', nama: `Value ${d.label}`, x: lx, y: valY, w: lblW, teks: T.label(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: valSz, tebal: isHi ? 700 : 600, warna: isHi ? hiInk : T.text, rata: 'tengah', lh: 1.15 })
+    nodes.push({ tipe: 'teks', nama: `Label ${d.label}`, x: lx, y: plotY + plotH + 10, w: lblW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: lblSz, tebal: isHi ? 700 : 600, warna: isHi ? T.text : T.muted, rata: 'tengah', lh: 1.15 })
   })
 
   return {
@@ -251,10 +253,10 @@ function buildHBarChart(opts, T) {
     const bw = Math.max(8, Math.round((val / maxVal) * trackW))
     const isHi = highlightIndex != null ? idx === highlightIndex : false
     const color = d.color || (isHi ? T.accent : (highlightIndex != null ? mutedBar : T.palette[idx % T.palette.length]))
-    nodes.push({ tipe: 'teks', nama: `Row ${d.label}`, x: innerX, y: textY, w: labelW, teks: clipText(d.label, maxLblChars), font: T.bodyFont, ukuran: fontSz, tebal: isHi ? 700 : 600, warna: T.text, rata: 'kiri', lh: 1.2 })
+    nodes.push({ tipe: 'teks', nama: `Row ${d.label}`, x: innerX, y: textY, w: labelW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: fontSz, tebal: isHi ? 700 : 600, warna: T.text, rata: 'kiri', lh: 1.2 })
     nodes.push({ tipe: 'kotak', nama: `Track ${d.label}`, x: trackX, y: barY, w: trackW, h: barH, radius: Math.round(barH / 2), fill: T.rule, opacity: 0.45 })
     nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: trackX, y: barY, w: bw, h: barH, radius: Math.round(barH / 2), fill: color, opacity: highlightIndex != null && !isHi ? 0.72 : 1 })
-    nodes.push({ tipe: 'teks', nama: `Val ${d.label}`, x: trackX + trackW + gap, y: textY, w: valW, teks: clipText(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: fontSz, tebal: 700, warna: isHi ? hiInk : T.text, rata: 'kanan', lh: 1.2 })
+    nodes.push({ tipe: 'teks', nama: `Val ${d.label}`, x: trackX + trackW + gap, y: textY, w: valW, teks: T.label(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: fontSz, tebal: 700, warna: isHi ? hiInk : T.text, rata: 'kanan', lh: 1.2 })
   })
 
   return {
@@ -286,7 +288,7 @@ function buildLineChart(opts, T) {
       const lx = innerX + si * itemW
       const color = s.color || T.palette[si % T.palette.length]
       nodes.push({ tipe: 'kotak', x: Math.round(lx), y: nextY + 3, w: 12, h: 12, radius: 3, fill: color })
-      nodes.push({ tipe: 'teks', x: Math.round(lx + 18), y: nextY, w: Math.max(40, itemW - 24), teks: clipText(s.name || `Series ${si + 1}`, Math.max(6, Math.floor((itemW - 24) / (legSz * 0.6)))), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
+      nodes.push({ tipe: 'teks', x: Math.round(lx + 18), y: nextY, w: Math.max(40, itemW - 24), teks: T.label(s.name || `Series ${si + 1}`, Math.max(6, Math.floor((itemW - 24) / (legSz * 0.6)))), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
     })
     nextY += 26
   }
@@ -306,7 +308,7 @@ function buildLineChart(opts, T) {
     const gy = Math.round(plotY + (plotH * g) / 3)
     const rawTick = maxVal - (span * g) / 3
     const tickVal = Math.abs(maxVal) >= 15 ? Math.round(rawTick) : Math.round(rawTick * 10) / 10
-    nodes.push({ tipe: 'teks', x: innerX, y: Math.max(nextY, gy - 9), w: yAxisW - 10, teks: clipText(fmtVal(tickVal, unit), Math.max(6, Math.floor((yAxisW - 10) / (tickSz * 0.56)))), font: T.monoFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: 'kanan', lh: 1.15 })
+    nodes.push({ tipe: 'teks', x: innerX, y: Math.max(nextY, gy - 9), w: yAxisW - 10, teks: T.label(fmtVal(tickVal, unit), Math.max(6, Math.floor((yAxisW - 10) / (tickSz * 0.56)))), font: T.monoFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: 'kanan', lh: 1.15 })
     nodes.push({ tipe: 'path', x: plotX, y: gy, w: plotW, h: 2, vb: [plotW, 2], d: `M0 1H${plotW}`, fill: null, garis: { tebal: g === 3 ? 2 : 1, warna: T.rule }, opacity: g === 3 ? 0.9 : 0.6 })
   }
 
@@ -351,7 +353,7 @@ function buildLineChart(opts, T) {
       const isLast = ti === tickIndices.length - 1 && tickIndices.length > 1
       const lx = isFirst ? plotX : isLast ? (plotX + plotW - lblW) : Math.max(plotX, Math.min(plotX + plotW - lblW, Math.round(plotX + px - lblW / 2)))
       const align = isFirst ? 'kiri' : isLast ? 'kanan' : 'tengah'
-      nodes.push({ tipe: 'teks', x: lx, y: plotY + plotH + 10, w: lblW, teks: clipText(xLabels[i], maxChars), font: T.bodyFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: align, lh: 1.15 })
+      nodes.push({ tipe: 'teks', x: lx, y: plotY + plotH + 10, w: lblW, teks: T.label(xLabels[i], maxChars), font: T.bodyFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: align, lh: 1.15 })
     })
   }
 
@@ -402,7 +404,7 @@ function buildDonutChart(opts, T) {
   const valY = Math.round(ringTop + size / 2 - valSz * 0.85)
   const lblY = valY + Math.ceil(valSz * 1.1) + 4
   nodes.push({ tipe: 'teks', nama: 'Center Value', x: holeX, y: valY, w: holeW, teks: valStr, font: T.displayFont, ukuran: valSz, tebal: 800, warna: T.text, rata: 'tengah', lh: 1.05 })
-  nodes.push({ tipe: 'teks', nama: 'Center Label', x: holeX, y: lblY, w: holeW, teks: clipText(centerLabel, Math.max(5, Math.floor(holeW / (lblSz * 0.72)))), font: T.monoFont, ukuran: lblSz, tebal: 600, kapital: true, spasi: 1, warna: T.muted, rata: 'tengah', lh: 1.15 })
+  nodes.push({ tipe: 'teks', nama: 'Center Label', x: holeX, y: lblY, w: holeW, teks: T.label(centerLabel, Math.max(5, Math.floor(holeW / (lblSz * 0.72)))), font: T.monoFont, ukuran: lblSz, tebal: 600, kapital: true, spasi: 1, warna: T.muted, rata: 'tengah', lh: 1.15 })
 
   // Structured legend strictly inside [innerX + size + legGap .. innerX + innerW]
   const legGap = compact ? 22 : 36
@@ -422,9 +424,9 @@ function buildDonutChart(opts, T) {
     const color = d.color || T.palette[idx % T.palette.length]
     const txtY = Math.round(ry + (legRowH - Math.ceil(legSz * 1.2)) / 2)
     nodes.push({ tipe: 'kotak', x: legX, y: txtY + 2, w: 12, h: 12, radius: 3, fill: color })
-    nodes.push({ tipe: 'teks', x: legX + 20, y: txtY, w: lblColW, teks: clipText(d.label, maxLblChars), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
+    nodes.push({ tipe: 'teks', x: legX + 20, y: txtY, w: lblColW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
     const rightTxt = unit === '%' ? `${pct}%` : `${fmtVal(val, unit)} (${pct}%)`
-    nodes.push({ tipe: 'teks', x: legX + 20 + lblColW + 8, y: txtY, w: valColW, teks: clipText(rightTxt, Math.max(4, Math.floor(valColW / (legSz * 0.62)))), font: T.monoFont, ukuran: legSz, tebal: 700, warna: T.muted, rata: 'kanan', lh: 1.2 })
+    nodes.push({ tipe: 'teks', x: legX + 20 + lblColW + 8, y: txtY, w: valColW, teks: T.label(rightTxt, Math.max(4, Math.floor(valColW / (legSz * 0.62)))), font: T.monoFont, ukuran: legSz, tebal: 700, warna: T.muted, rata: 'kanan', lh: 1.2 })
   })
 
   return {

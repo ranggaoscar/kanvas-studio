@@ -18,7 +18,7 @@ import { listBrands, getBrand, saveBrand, setDefaultBrand, deleteBrand, importBr
 import { smartResizeArtboard } from './resize.js'
 import { buildCampaignDoc } from './campaign.js'
 import { buildDataVizElement, inferArtboardAccent } from './dataviz.js'
-import { buildPresentationDoc } from './presentation.js'
+import { buildPresentationDoc, deckChartOptions } from './presentation.js'
 import { exportDocToPptx } from './pptx.js'
 import { exportArtboardToCode } from './codegen.js'
 import { listAssets, getAsset, importAsset, saveSvgAsset, deleteAsset } from './assets.js'
@@ -359,7 +359,8 @@ const ALAT = [
       let opts = a
       // No explicit theme colours or Brand Kit on this design: follow the accent the slide already uses (its lens),
       // keeping only the default Brand Kit's fonts so its colours don't fight the art direction.
-      if (!a.brand && !cur.brand && !a.theme?.accent && !Array.isArray(a.theme?.palette)) {
+      if (ab.vizTheme && !a.brand) opts = deckChartOptions(a, ab.vizTheme)
+      else if (!a.brand && !cur.brand && !a.theme?.accent && !Array.isArray(a.theme?.palette)) {
         const accent = inferArtboardAccent(ab)
         if (accent) { opts = { ...a, theme: { ...(a.theme || {}), accent } }; if (brand) brand = { ...brand, colors: {} } }
       }
@@ -372,10 +373,10 @@ const ALAT = [
     inputSchema: { type: 'object', required: ['judul', 'slides'], properties: {
       judul: { type: 'string' },
       subtitle: { type: 'string' }, author: { type: 'string' }, date: { type: 'string' },
-      style: { type: 'string' },
+      style: { type: 'string' }, gaya: { type: 'string' }, tema: { type: 'string' },
       brand: { type: 'string', description: '"none" skips default' },
       ukuran: { type: 'string', enum: ['slide', 'slide-16x9', 'slide-4x3'] },
-      slides: { type: 'array', items: { type: 'object' }, description: '{type:cover|agenda|narrative|split|stats|chart|table|timeline|quote|closing,heading?,eyebrow?,body?,bullets?,metrics?,chart?,table?,nodes?,quote?,author?,contact?,imageSrc?,notes?}' }
+      slides: { type: 'array', items: { type: 'object' }, description: '{type:cover|agenda|narrative|divider|split|bento|stats|chart|table|timeline|quote|closing,heading?,body?,bullets?,cards?,metrics?,chart?,table?,nodes?,notes?}' }
     } },
     run: async a => {
       const brand = a.brand === 'none' ? null : getBrand(a.brand || undefined)
