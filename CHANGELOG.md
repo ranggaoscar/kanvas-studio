@@ -3,6 +3,11 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.6.1]
+
+- Presentations: full-bleed right-column cover photos, cinematic dark gradients, and a dedicated closing CTA. Split photos have a framed treatment with vertically balanced copy.
+- White elevated bento and metric cards, plus compact, content-measured horizontal timelines.
+
 ## [0.6.0]
 
 - Presentations: five editorial colour systems (`tema`), automatic selection by lens (`gaya` or `style`), dark chapter pages and light data pages. Native charts inherit the slide palette, including charts added later.

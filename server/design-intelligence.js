@@ -31,6 +31,12 @@ export const DECK_THEMES = {
   'corporate-slate': { lens: 'corporate-premium', dark: '#0F2942', light: '#FAF9F6', accent: '#0D8A88', display: 'Arial' }
 }
 
+// Deep stops add depth without introducing a second competing accent.
+export const DECK_SHADOWS = {
+  'midnight-amber': '#070B16', 'forest-terracotta': '#081C16',
+  'swiss-editorial': '#080A16', 'obsidian-lime': '#161B26', 'corporate-slate': '#071725'
+}
+
 export function themeForLens(lens) {
   return Object.keys(DECK_THEMES).find(k => DECK_THEMES[k].lens === lens) ||
     (lens === 'cinematic' ? 'midnight-amber' : lens === 'brutalism' ? 'obsidian-lime' : 'corporate-slate')

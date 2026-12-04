@@ -3,7 +3,7 @@
 // Reports (cover, KPI + chart, paginated zebra-striped tables, conclusions/actions) — powered by
 // Design Intelligence, Brand Kit, native Data Visualization, and editable PPTX/PDF export.
 import { PRESET, normalisasi } from './ops.js'
-import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS, DECK_THEMES, themeForLens } from './design-intelligence.js'
+import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS, DECK_THEMES, DECK_SHADOWS, themeForLens } from './design-intelligence.js'
 import { buildDataVizElement, tonalSeries } from './dataviz.js'
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
@@ -61,8 +61,8 @@ export function paginateTableRows(rows = [], { firstPageMax = REPORT_RULES.maxRo
 function railElements(pfx, { W, H, mx, my, deckTitle, slideNum, total, palette, mono, rule }) {
   return [
     { id: `${pfx}_rf`, tipe: 'kotak', x: mx, y: H - my - 34, w: W - mx * 2, h: 1, fill: rule, radius: 0 },
-    { id: `${pfx}_rt`, tipe: 'teks', x: mx, y: H - my - 22, w: Math.round((W - mx * 2) * 0.7), teks: deckTitle, font: mono, ukuran: 15, tebal: 600, kapital: true, spasi: 1.5, warna: palette.muted, lh: 1.2 },
-    { id: `${pfx}_rn`, tipe: 'teks', x: W - mx - 180, y: H - my - 22, w: 180, teks: `${String(slideNum).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, font: mono, ukuran: 15, tebal: 700, warna: palette.muted, rata: 'kanan', lh: 1.2 }
+    { id: `${pfx}_rt`, tipe: 'teks', x: mx, y: H - my - 22, w: Math.round((W - mx * 2) * 0.7), teks: deckTitle, font: mono, ukuran: 20, tebal: 600, kapital: true, spasi: 1.5, warna: palette.muted, lh: 1.2 },
+    { id: `${pfx}_rn`, tipe: 'teks', x: W - mx - 180, y: H - my - 22, w: 180, teks: `${String(slideNum).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, font: mono, ukuran: 20, tebal: 700, warna: palette.muted, rata: 'kanan', lh: 1.2 }
   ]
 }
 
@@ -762,6 +762,33 @@ function pagePalette(theme, dark) {
   return { bg, text, accent: theme.accent, surface: dark && theme.darkSurface || tint(bg, text, .055), muted: tint(text, bg, .25), rule: tint(bg, text, .22) }
 }
 
+function editorialCard(accent, bg, radius, highlight = false) {
+  return { fill: '#FFFFFF', radius, bayangan: true,
+    garis: { tebal: highlight ? 2 : 1, warna: highlight ? tint('#FFFFFF', accent, .42) : tint('#FFFFFF', hexRgb(bg) ? bg : '#E5DED3', .74) } }
+}
+
+function compactStepper(nodes, { x, y, w, h, palette, fonts, radius }) {
+  const gap = 24, pad = 22, spacing = 12
+  const cardW = Math.floor((w - gap * (nodes.length - 1)) / nodes.length)
+  const children = nodes.map((step, i) => [
+    { tipe: 'teks', teks: String(step.title ?? `Step ${i + 1}`), ukuran: 27, tebal: 700, font: fonts.display, warna: ensureTextContrast(palette.text, '#FFFFFF'), lh: 1.16 },
+    ...(step.detail ? [{ tipe: 'teks', teks: String(step.detail), ukuran: 21, font: fonts.body, warna: ensureTextContrast(palette.muted, '#FFFFFF'), lh: 1.3 }] : [])
+  ])
+  const height = kids => kids.reduce((sum, e) => sum + layoutTeksServer({ ...e, w: (cardW - pad * 2) * .94 }).h, 0) + pad * 2 + (kids.length - 1) * spacing
+  const cardH = Math.min(h - 82, Math.max(122, Math.ceil(Math.max(...children.map(height))) + 12))
+  const mid = y + Math.round((h - cardH - 78) / 2) + 25, first = x + Math.round(cardW / 2)
+  const railW = (nodes.length - 1) * (cardW + gap) + 46
+  const elements = [{ tipe: 'path', nama: 'Process rail', x: first - 23, y: mid - 1, w: railW, h: 2, vb: [railW, 2], d: `M0 1 H${railW}`, garis: { tebal: 2, warna: tint('#FFFFFF', palette.accent, .55) }, dekoratif: true }]
+  children.forEach((anak, i) => {
+    const cx = first + i * (cardW + gap), fill = nodes[i].highlight ? palette.accent : tint('#FFFFFF', palette.accent, .20)
+    elements.push({ tipe: 'elips', nama: `Step marker ${i + 1}`, x: cx - 23, y: mid - 23, w: 46, h: 46, fill, dekoratif: true },
+      { tipe: 'teks', x: cx - 22, y: mid - 13, w: 44, teks: String(nodes[i].badge || i + 1), font: fonts.mono, ukuran: 21, tebal: 700, rata: 'tengah', warna: ensureTextContrast(palette.text, fill), lh: 1.2 },
+      { tipe: 'grup', nama: `Step ${i + 1}`, x: x + i * (cardW + gap), y: mid + 53, w: cardW, h: cardH,
+        ...editorialCard(palette.accent, palette.bg, radius, Boolean(nodes[i].highlight)), tata: { arah: 'kolom', jarak: spacing, padding: pad, rata: 'regang' }, anak })
+  })
+  return elements
+}
+
 // Use the same series colours when composing a deck and when adding a chart later.
 export function deckChartOptions(opts, theme) {
   const palette = tonalSeries({ accent: theme.accent, ink: theme.text, bg: theme.bg })
@@ -788,7 +815,7 @@ function fitDeckText(doc) {
         for (let zone = e; zone; zone = byId.get(zone.induk)) {
           if (byId.get(zone.induk)?.tata) continue // flow places siblings after the measured text
           for (const other of els) {
-            if (other.induk !== zone.induk || other.y <= zone.y || other.x >= e.x + e.w || other.x + other.w <= e.x) continue
+            if (other.dekoratif || other.induk !== zone.induk || other.y <= zone.y || other.x >= e.x + e.w || other.x + other.w <= e.x) continue
             bottom = Math.min(bottom, other.y - 4)
           }
         }
@@ -858,11 +885,23 @@ export function buildPresentationDoc({
     const accent = palette.accent, rule = palette.rule || palette.muted
     const inkAccent = ensureTextContrast(accent, palette.surface || palette.bg)
     const vizTheme = { ...palette, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
+    const branded = brand?.colors && !tema
+    const cinematic = dark && (!branded || contrastInk(palette.bg) === '#FFFFFF')
+    const bg = cinematic ? { warna: [branded ? tint(palette.bg, '#000000', .5) : DECK_SHADOWS[themeId], palette.bg], sudut: 128 } : palette.bg
+    const cardInk = ensureTextContrast(palette.text, '#FFFFFF')
+    const cardAccent = ensureTextContrast(accent, '#FFFFFF')
     const els = []
     const contentTop = my + 16
     const bodyTop = my + 178
     const bodyBottom = H - my - 56
     const bodyH = Math.max(260, bodyBottom - bodyTop)
+    const cardLabel = i => ({ tipe: 'teks', teks: String(i + 1).padStart(2, '0'), font: fonts.mono, ukuran: 20, tebal: 700, warna: cardAccent, lh: 1.2 })
+    if (cinematic) {
+      const d = Math.round(H * .76)
+      const hasPhoto = type === 'cover' && sl.imageSrc
+      const w = hasPhoto ? Math.round(W * .35) : d
+      els.push({ tipe: 'elips', nama: 'Ambient glow', x: hasPhoto ? Math.round(W * .12) : W - mx - d, y: Math.round(H * .12), w, h: d, fill: accent, opacity: .09, dekoratif: true })
+    }
 
     const pushHeader = () => {
       if (sl.eyebrow) {
@@ -875,28 +914,38 @@ export function buildPresentationDoc({
     }
 
     if (type === 'cover' || type === 'divider') {
-      // A cropped architectural section: a single editorial mark, kept outside the title column.
-      const markW = Math.round(cw * .19), markH = Math.round(H * .57), mx2 = W - mx - markW
-      els.push({ tipe: 'path', nama: 'Section mark', x: mx2, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
+      const photo = type === 'cover' && sl.imageSrc
+      const edge = Math.round(W * .48)
+      const copyW = photo ? edge - mx - 54 : Math.round(cw * .73)
+      if (photo) {
+        els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed cover photo', x: edge, y: 0, w: W - edge, h: H, src: photo, fit: 'cover', radius: 0, dekoratif: true })
+      } else {
+        const markW = Math.round(cw * .19), markH = Math.round(H * .57)
+        els.push({ tipe: 'path', nama: 'Section mark', x: W - mx - markW, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
+      }
       if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my, w: 88, h: 88, src: logoSrc, fit: 'contain' })
-      if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: Math.round(cw * 0.75), teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
-      els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.30), w: Math.round(cw * 0.73), teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
+      if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: copyW, teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
+      els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.28), w: copyW, teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
       if (sl.body || subtitle) {
-        els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.round(cw * 0.65), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
+        els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.min(copyW, Math.round(cw * .65)), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
       }
       const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
       if (meta) {
-        els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: cw, h: 1, fill: rule, radius: 0 })
-        els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: cw, teks: meta, font: fonts.mono, ukuran: 18, tebal: 600, warna: palette.muted, lh: 1.2 })
+        els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: photo ? copyW : cw, h: 1, fill: rule, radius: 0 })
+        els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: photo ? copyW : cw, teks: meta, font: fonts.mono, ukuran: 20, tebal: 600, warna: palette.muted, lh: 1.2 })
       }
     } else if (type === 'bento' || (type === 'stats' && sl.metrics?.length === 4)) {
       pushHeader()
       const gap = 24, w = Math.floor((cw - gap) / 2), h = Math.floor((bodyH - gap - (sl.body ? 100 : 20)) / 2)
       const cards = sl.cards || sl.metrics || []
       if (!cards.length || cards.length > 4) throw new Error('A bento slide needs 1–4 cards or metrics.')
-      cards.forEach((c, i) => els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x: mx + i % 2 * (w + gap), y: bodyTop + Math.floor(i / 2) * (h + gap), w, h, fill: i ? palette.surface : palette.text, radius,
-        tata: { arah: 'kolom', jarak: 10, padding: 28, rata: 'regang', sebar: 'tengah' },
-        anak: [[c.value, 58], [c.title || c.label, 30], [c.detail || c.body, 21]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 28 ? fonts.display : fonts.body, ukuran: size, tebal: size > 28 ? 700 : 400, warna: i ? palette.text : palette.bg, lh: 1.2 })) }))
+      cards.forEach((c, i) => {
+        const x = mx + i % 2 * (w + gap), y = bodyTop + Math.floor(i / 2) * (h + gap)
+        els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x, y, w, h, ...editorialCard(accent, palette.bg, radius, i === 0),
+          tata: { arah: 'kolom', jarak: 10, padding: 28, rata: 'regang', sebar: 'tengah' },
+          anak: [cardLabel(i), ...[[c.value, 58], [c.title || c.label, 30], [c.detail || c.body, 21]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 28 ? fonts.display : fonts.body, ukuran: size, tebal: size > 28 ? 700 : 400, warna: cardInk, lh: 1.2 }))] })
+        if (i === 0) els.push({ tipe: 'kotak', nama: 'Bento accent', x: x + 28, y: y + 1, w: Math.round(w * .32), h: 4, fill: accent, dekoratif: true })
+      })
       if (sl.body) els.push({ tipe: 'teks', x: mx, y: bodyBottom - 76, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, warna: palette.text })
     } else if (type === 'stats') {
       pushHeader()
@@ -906,12 +955,13 @@ export function buildPresentationDoc({
         tata: { arah: 'baris', jarak: 28, padding: 0, rata: 'regang' },
         anak: metrics.map((m, mi) => ({
           tipe: 'grup', nama: `Metric ${mi + 1}`, lebar: 'isi', tinggi: 'peluk',
-          fill: palette.surface, radius, garis: { tebal: strokeW, warna: mi === 0 ? accent : rule },
+          ...editorialCard(accent, palette.bg, radius, mi === 0),
           tata: { arah: 'kolom', jarak: 14, padding: 36, rata: 'regang' },
           anak: [
-            { tipe: 'teks', teks: String(m.value ?? ''), font: fonts.display, ukuran: 84, tebal: 800, warna: mi === 0 ? accent : palette.text, lh: 1.0 },
-            { tipe: 'teks', teks: String(m.label ?? ''), font: fonts.body, ukuran: 24, tebal: 700, warna: palette.text, lh: 1.25 },
-            ...(m.detail ? [{ tipe: 'teks', teks: String(m.detail), font: fonts.body, ukuran: 19, tebal: 400, warna: palette.muted, lh: 1.4 }] : [])
+            cardLabel(mi),
+            { tipe: 'teks', teks: String(m.value ?? ''), font: fonts.display, ukuran: 84, tebal: 800, warna: cardInk, lh: 1.0 },
+            { tipe: 'teks', teks: String(m.label ?? ''), font: fonts.body, ukuran: 24, tebal: 700, warna: cardInk, lh: 1.25 },
+            ...(m.detail ? [{ tipe: 'teks', teks: String(m.detail), font: fonts.body, ukuran: 20, tebal: 400, warna: ensureTextContrast(palette.muted, '#FFFFFF'), lh: 1.4 }] : [])
           ]
         }))
       })
@@ -946,22 +996,28 @@ export function buildPresentationDoc({
     } else if ((type === 'timeline' || type === 'diagram') && (sl.nodes || sl.steps)) {
       pushHeader()
       const nodes = (sl.nodes || sl.steps).map((s, i) => typeof s === 'string' ? { badge: String(i + 1).padStart(2, '0'), title: s } : s)
-      els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', x: mx, y: bodyTop + 28, w: cw, h: bodyH - 40 }, { abBg: palette.bg, brand }))
+      const box = { x: mx, y: bodyTop + 28, w: cw, h: bodyH - 40 }
+      if (sl.direction !== 'vertical' && nodes.length >= 2 && nodes.length <= 5) els.push(...compactStepper(nodes, { ...box, palette, fonts, radius }))
+      else els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', ...box }, { abBg: palette.bg, brand }))
     } else if (type === 'split') {
       pushHeader()
-      const leftW = Math.round(cw * 0.54), rightX = mx + leftW + 48, rightW = cw - leftW - 48
+      const leftW = Math.round(cw * (sl.imageSrc ? .43 : .54)), gap = sl.imageSrc ? 76 : 48
+      const rightX = mx + leftW + gap, rightW = cw - leftW - gap
       const leftKids = []
       if (sl.body) leftKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 28, tebal: 400, warna: palette.text, lh: 1.45 })
       for (const b of (sl.bullets || []).slice(0, 5)) {
         leftKids.push({ tipe: 'teks', teks: `•  ${b}`, font: fonts.body, ukuran: 24, tebal: 500, warna: palette.muted, lh: 1.4 })
       }
       els.push({
-        id: `${pfx}_l`, tipe: 'grup', x: mx, y: bodyTop + 16, w: leftW, tinggi: 'peluk', fill: null,
-        tata: { arah: 'kolom', jarak: 20, padding: 0, rata: 'regang' },
+        id: `${pfx}_l`, tipe: 'grup', x: mx, y: bodyTop + 16, w: leftW, ...(sl.imageSrc ? { h: bodyH - 36 } : { tinggi: 'peluk' }), fill: null,
+        tata: { arah: 'kolom', jarak: 20, padding: 0, rata: 'regang', ...(sl.imageSrc ? { sebar: 'tengah' } : {}) },
         anak: leftKids.length ? leftKids : [{ tipe: 'teks', teks: '', font: fonts.body, ukuran: 24, warna: palette.text }]
       })
       if (sl.imageSrc) {
-        els.push({ id: `${pfx}_img`, tipe: 'gambar', x: rightX, y: bodyTop + 16, w: rightW, h: bodyH - 36, src: sl.imageSrc, fit: 'cover', radius })
+        const y = bodyTop + 16, h = bodyH - 36, pad = 16
+        els.push({ tipe: 'kotak', nama: 'Editorial photo frame', x: rightX, y, w: rightW, h, ...editorialCard(accent, palette.bg, radius, true), dekoratif: true },
+          { id: `${pfx}_img`, tipe: 'gambar', x: rightX + pad, y: y + pad, w: rightW - pad * 2, h: h - pad * 2, src: sl.imageSrc, fit: 'cover', radius: Math.max(0, radius - pad) },
+          { tipe: 'kotak', nama: 'Photo edge accent', x: rightX + pad, y: y + 5, w: 104, h: 3, fill: accent, dekoratif: true })
       } else {
         els.push({
           id: `${pfx}_r`, tipe: 'grup', nama: 'Highlight Card', x: rightX, y: bodyTop + 16, w: rightW, h: Math.min(460, bodyH - 36),
@@ -980,10 +1036,22 @@ export function buildPresentationDoc({
         els.push({ id: `${pfx}_qa`, tipe: 'teks', x: mx, y: Math.round(H * 0.72), w: cw, teks: `— ${sl.author}`, font: fonts.mono, ukuran: 22, tebal: 600, warna: palette.muted, lh: 1.3 })
       }
     } else if (type === 'closing') {
+      const copyW = Math.round(cw * .64), panelX = mx + copyW + 60, panelW = W - mx - panelX
+      els.push({ tipe: 'kotak', nama: 'Closing visual panel', x: panelX, y: Math.round(H * .17), w: panelW, h: Math.round(H * .66), fill: palette.surface || palette.bg,
+        garis: { tebal: 1, warna: rule }, radius, dekoratif: true },
+        { tipe: 'path', nama: 'Closing section mark', x: panelX + Math.round(panelW * .28), y: Math.round(H * .29), w: Math.round(panelW * .44), h: Math.round(H * .39), vb: [100, 160],
+          d: 'M2 158V72Q2 2 98 2V158M22 158V80Q22 26 78 24V158M42 158V83Q42 53 58 48V158', garis: { warna: accent, tebal: 3 }, dekoratif: true })
       if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my + 24, w: 92, h: 92, src: logoSrc, fit: 'contain' })
-      els.push({ id: `${pfx}_ch`, tipe: 'teks', x: mx, y: Math.round(H * 0.34), w: cw, teks: String(sl.heading || 'Thank you'), font: fonts.display, ukuran: 92, tebal: 800, warna: palette.text, lh: 1.02, spasi: -2 })
-      if (sl.body) els.push({ id: `${pfx}_cb`, tipe: 'teks', x: mx, y: Math.round(H * 0.56), w: Math.round(cw * 0.7), teks: String(sl.body), font: fonts.body, ukuran: 30, tebal: 400, warna: palette.muted, lh: 1.45 })
-      if (sl.contact || author) els.push({ id: `${pfx}_cc`, tipe: 'teks', x: mx, y: H - my - 80, w: cw, teks: String(sl.contact || author), font: fonts.mono, ukuran: 20, tebal: 600, warna: accent, lh: 1.3 })
+      const badgeText = { tipe: 'teks', teks: String(sl.eyebrow || 'Next step'), font: fonts.mono, ukuran: 22, tebal: 700, warna: inkAccent, lh: 1.25 }
+      const badgeW = Math.min(copyW, Math.ceil(layoutTeksServer({ ...badgeText, w: copyW }).lw / .94) + 40)
+      els.push({ tipe: 'grup', nama: 'Closing badge', x: mx, y: Math.round(H * (logoSrc ? .22 : .175)), w: badgeW, tinggi: 'peluk',
+        fill: palette.surface || palette.bg, garis: { tebal: 1, warna: rule }, radius: 12,
+        tata: { arah: 'kolom', padding: [8, 19], jarak: 0, rata: 'regang' }, anak: [badgeText] },
+        { id: `${pfx}_ch`, tipe: 'teks', x: mx, y: Math.round(H * .30), w: copyW, teks: String(sl.heading || 'Thank you'), font: fonts.display, ukuran: 92, tebal: 800, warna: palette.text, lh: 1.02, spasi: -2 })
+      if (sl.body) els.push({ id: `${pfx}_cb`, tipe: 'teks', x: mx, y: Math.round(H * .57), w: copyW, teks: String(sl.body), font: fonts.body, ukuran: 30, tebal: 400, warna: palette.muted, lh: 1.45 })
+      const ctaY = H - my - 116
+      els.push({ tipe: 'kotak', nama: 'Closing CTA rail', x: mx, y: ctaY, w: copyW, h: 2, fill: accent })
+      if (sl.contact || author) els.push({ id: `${pfx}_cc`, tipe: 'teks', x: mx, y: ctaY + 26, w: copyW, teks: String(sl.contact || author), font: fonts.mono, ukuran: 22, tebal: 600, warna: accent, lh: 1.3 })
     } else {
       pushHeader()
       const items = Array.isArray(sl.bullets) ? sl.bullets : []
@@ -1026,7 +1094,7 @@ export function buildPresentationDoc({
       y: 0,
       w: W,
       h: H,
-      bg: palette.bg,
+      bg,
       ...(sl.notes ? { catatan: String(sl.notes) } : {}),
       elemen: flatten(els, null, [], { n: 0 }, pfx).map(e => e.tipe === 'teks' && e.warna === accent ? { ...e, warna: inkAccent } : e)
     })

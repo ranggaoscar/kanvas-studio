@@ -163,7 +163,7 @@ test('P1 Presentation Engine + Editable PPTX Export: produces valid multi-slide 
   const notes1Xml = entries.get('ppt/notesSlides/notesSlide1.xml').toString('utf8')
   assert.match(notes1Xml, /Welcome everyone to our Q4 review\./)
   const slide6Xml = entries.get('ppt/slides/slide6.xml').toString('utf8')
-  assert.match(slide6Xml, /<a:custGeom>/, 'diagram arrows must export as custom vector geometry')
+  assert.match(slide6Xml, /name="Process rail".*?<a:custGeom>/, 'the connected timeline rail must export as editable vector geometry')
 })
 
 test('P2 Design-to-Code: exports semantic Flexbox HTML, React JSX+CSS, and Tailwind safely', () => {
