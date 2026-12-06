@@ -3,6 +3,8 @@
 // Auto-layout groups (`tata`) map to genuine CSS Flexbox rather than flat absolute positioning.
 import { normalisasi } from './ops.js'
 import { resolveLayout, tinggiServer, padding4 } from './layout.js'
+import { resolveDocTokens } from './tokens.js'
+import { expandChartsInDoc } from './dataviz.js'
 
 const SYS_FONTS = new Set(['arial', 'georgia', 'impact', 'segoe ui', 'times new roman', 'courier new', 'sans-serif', 'serif', 'monospace'])
 const escHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -192,7 +194,7 @@ function semanticTextTag(el) {
 }
 
 export function exportArtboardToCode(docInput, { artboard, target = 'html', componentName } = {}) {
-  const doc = normalisasi(JSON.parse(JSON.stringify(docInput)))
+  const doc = expandChartsInDoc(normalisasi(resolveDocTokens(docInput)))
   resolveLayout(doc)
   const ab = artboard ? doc.artboards.find(a => a.id === artboard) : doc.artboards[0]
   if (!ab) throw new Error(artboard ? `Artboard "${artboard}" not found.` : 'Document has no artboards.')

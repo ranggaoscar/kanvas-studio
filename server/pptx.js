@@ -8,6 +8,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
 import { normalisasi } from './ops.js'
 import { resolveLayout, tinggiServer } from './layout.js'
+import { resolveDocTokens } from './tokens.js'
+import { expandChartsInDoc } from './dataviz.js'
 import { jalur } from './ruang.js'
 
 
@@ -301,7 +303,7 @@ function buildNotesXml(noteText) {
 }
 
 export function exportDocToPptx(docInput, { artboard } = {}) {
-  const doc = normalisasi(JSON.parse(JSON.stringify(docInput)))
+  const doc = expandChartsInDoc(normalisasi(resolveDocTokens(docInput)))
   resolveLayout(doc)
   const slides = (doc.artboards || []).filter(ab => !artboard || ab.id === artboard)
   if (!slides.length) throw new Error('No artboards to export to PPTX.')

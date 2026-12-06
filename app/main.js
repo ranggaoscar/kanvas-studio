@@ -76,8 +76,14 @@ const gambarDipakai = doc => [...new Set((doc.artboards || []).flatMap(ab => (ab
 if (window.KANVAS_RENDER) {
   // ---------------- mode render untuk agent ----------------
   const out = document.getElementById('out')
-  try { out.textContent = JSON.stringify(await render(new URLSearchParams(location.search))) }
-  catch (e) { out.textContent = JSON.stringify({ ok: false, error: String(e?.message || e) }) }
+  const params = new URLSearchParams(location.search)
+  if (params.get('mode') === 'print') {
+    try { out.textContent = JSON.stringify(await renderPrint(params)) }
+    catch (e) { out.textContent = JSON.stringify({ ok: false, error: String(e?.message || e) }) }
+  } else {
+    try { out.textContent = JSON.stringify(await render(params)) }
+    catch (e) { out.textContent = JSON.stringify({ ok: false, error: String(e?.message || e) }) }
+  }
   document.title = 'DONE'
 } else {
   // ---------------- mode studio ----------------
@@ -121,7 +127,7 @@ async function render(p) {
     const br = await api('brands')
     if (br.ok && Array.isArray(br.brands)) brand = br.brands.find(b => b.id === doc.brand) || null
   }
-  const cek = periksa(doc, { layoutTeks: engine.layoutTeks, fontStr: engine.fontStr, adaGambar: s => gambarAda.has(s), fontGagal: engine.fontGagal, brand })
+  const cek = periksa(engine.resolveDocTokens(doc), { layoutTeks: engine.layoutTeks, fontStr: engine.fontStr, adaGambar: s => gambarAda.has(s), fontGagal: engine.fontGagal, brand })
   const pilih = doc.artboards, hasil = []
   if (p.get('mode') === 'qa_only') return { ok: true, judul: doc.judul, hasil, ...cek }
   if (format === 'pdf') {
@@ -141,4 +147,174 @@ async function render(p) {
     else hasil.push({ id: ab.id, nama: ab.nama, w: ab.w, h: ab.h, data: (await engine.gambarAb(ab, skala)).toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.92) })
   }
   return { ok: true, judul: doc.judul, hasil, ...cek }
+}
+
+// Vector Text PDF print renderer: mounts exact artboards as crisp HTML text + inline SVG + high-res <img>
+// so headless Chromium --print-to-pdf produces selectable, searchable vector text & sharp shapes/charts.
+async function renderPrint(p) {
+  const file = p.get('file'), target = p.get('artboard')
+  const r = await files.readText('data', file)
+  if (!r.ok) return { ok: false, error: r.message || r.error }
+  engine.S.ctx = ctx; engine.S.folder = { id: 'data', path: INFO.ruangKerja, data: true }
+  const doc = engine.normalisasi(JSON.parse(r.text))
+  engine.S.doc = doc
+  const filter = p.get('artboard_ids')
+  const ids = filter !== null ? new Set(JSON.parse(filter)) : target ? new Set([target]) : null
+  if (ids) doc.artboards = doc.artboards.filter(ab => ids.has(ab.id))
+  if (!doc.artboards.length) return { ok: false, error: 'No matching artboard to print.' }
+
+  await engine.muatFontDoc(doc)
+  await document.fonts.ready
+  engine.terapkanTata(doc)
+
+  // Resolve local workspace images to data URLs so Chromium print embeds full-resolution images cleanly
+  const imgMap = new Map()
+  for (const ab of doc.artboards) {
+    for (const el of ab.elemen || []) {
+      if (el.tipe !== 'gambar' || !el.src || imgMap.has(el.src)) continue
+      if (/^data:/i.test(el.src)) imgMap.set(el.src, el.src)
+      else if (/^https?:/i.test(el.src)) { if (engine.urlGambarAman(el.src)) imgMap.set(el.src, el.src) }
+      else {
+        const g = await files.readDataUrl('data', el.src)
+        if (g.ok && g.url) imgMap.set(el.src, g.url)
+      }
+    }
+  }
+
+  // Per-artboard CSS named @page rules (supports mixed sizes e.g. 16:9 + A4 in one PDF without trailing blank pages)
+  const pt = px => (Math.round(px * 0.75 * 1000) / 1000) + 'pt'
+  const first = doc.artboards[0]
+  const pageRules = [
+    '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }',
+    'html, body { margin: 0; padding: 0; background: transparent; }',
+    '#out { display: none !important; }',
+    `@page { size: ${pt(first.w)} ${pt(first.h)}; margin: 0; }`,
+    ...doc.artboards.map((ab, i) => `@page kvp${i} { size: ${pt(ab.w)} ${pt(ab.h)}; margin: 0; }`),
+    '.kv-print-page { position: relative; overflow: hidden; break-after: page; page-break-after: always; contain: strict; }',
+    '.kv-print-page:last-child { break-after: auto; page-break-after: auto; }'
+  ].join('\n')
+  const styleEl = document.createElement('style')
+  styleEl.textContent = pageRules
+  document.head.appendChild(styleEl)
+
+  const SVG_NS = 'http://www.w3.org/2000/svg'
+  const root = document.createElement('main')
+  root.id = 'kv-print-root'
+  const imgsToDecode = []
+
+  doc.artboards.forEach((ab, abIdx) => {
+    const tokens = engine.abTokens(ab)
+    const bg = engine.resolveFillTokens(ab.bg || '#FFFFFF', tokens)
+    const sec = document.createElement('section')
+    sec.className = 'kv-print-page'
+    sec.style.page = 'kvp' + abIdx
+    sec.style.width = ab.w + 'px'
+    sec.style.height = ab.h + 'px'
+    sec.style.background = engine.fillCss(bg)
+
+    for (const rawEl of ab.elemen || []) {
+      if (rawEl.sembunyi) continue
+      const el = engine.resolveElementTokens(rawEl, tokens)
+      const w = el.w || 100
+      const hh = engine.tinggi(el, tokens)
+      const box = document.createElement('div')
+      box.style.position = 'absolute'
+      box.style.left = (el.x || 0) + 'px'
+      box.style.top = (el.y || 0) + 'px'
+      box.style.width = w + 'px'
+      box.style.height = hh + 'px'
+      if (el.opacity != null && el.opacity !== 1) box.style.opacity = String(el.opacity)
+      if (el.rotasi) box.style.transform = `rotate(${el.rotasi}deg)`
+
+      if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
+        if (el.fill) box.style.background = engine.fillCss(el.fill)
+        box.style.borderRadius = el.tipe === 'elips' ? '50%' : ((el.radius || 0) + 'px')
+        if (el.garis?.tebal) box.style.border = `${el.garis.tebal}px solid ${el.garis.warna || '#000'}`
+        if (el.bayangan) box.style.boxShadow = '0 18px 48px rgba(16,22,52,.28)'
+        sec.appendChild(box)
+      } else if (el.tipe === 'teks') {
+        const L = engine.layoutTeks(el, tokens)
+        box.style.font = engine.fontStr(el, tokens)
+        box.style.color = el.warna || '#101634'
+        if (el.spasi) box.style.letterSpacing = el.spasi + 'px'
+        box.style.textAlign = el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left'
+        for (const ln of L.lines) {
+          const lineDiv = document.createElement('div')
+          lineDiv.style.height = L.lh + 'px'
+          lineDiv.style.lineHeight = L.lh + 'px'
+          lineDiv.style.whiteSpace = 'pre'
+          lineDiv.textContent = ln || '\u200b'
+          box.appendChild(lineDiv)
+        }
+        sec.appendChild(box)
+      } else if (el.tipe === 'path') {
+        const k = engine.skalaPath(el)
+        const gid = `kvpg-${abIdx}-${el.id}`
+        const sw = el.garis?.tebal ? el.garis.tebal / Math.min(k.sx, k.sy) : 0
+        if (el.bayangan) box.style.filter = 'drop-shadow(0 18px 24px rgba(16,22,52,.28))'
+        const svg = document.createElementNS(SVG_NS, 'svg')
+        svg.setAttribute('width', '100%')
+        svg.setAttribute('height', '100%')
+        svg.setAttribute('viewBox', `0 0 ${k.vw} ${k.vh}`)
+        svg.setAttribute('preserveAspectRatio', 'none')
+        svg.style.overflow = 'visible'
+        svg.style.display = 'block'
+        if (engine.isGrad(el.fill)) {
+          const defs = document.createElementNS(SVG_NS, 'defs')
+          const lg = document.createElementNS(SVG_NS, 'linearGradient')
+          lg.setAttribute('id', gid)
+          const gs = engine.gradSvg(el.fill)
+          for (const [gk, gv] of Object.entries(gs)) lg.setAttribute(gk, gv)
+          el.fill.warna.forEach((c, idx) => {
+            const stp = document.createElementNS(SVG_NS, 'stop')
+            stp.setAttribute('offset', String(el.fill.warna.length === 1 ? 0 : idx / (el.fill.warna.length - 1)))
+            stp.setAttribute('stop-color', c)
+            lg.appendChild(stp)
+          })
+          defs.appendChild(lg)
+          svg.appendChild(defs)
+        }
+        const pathEl = document.createElementNS(SVG_NS, 'path')
+        pathEl.setAttribute('d', String(el.d || ''))
+        pathEl.setAttribute('fill', engine.isGrad(el.fill) ? `url(#${gid})` : (el.fill || 'none'))
+        pathEl.setAttribute('fill-rule', el.aturan === 'evenodd' ? 'evenodd' : 'nonzero')
+        pathEl.setAttribute('stroke', sw ? (el.garis.warna || '#101634') : 'none')
+        pathEl.setAttribute('stroke-width', String(sw))
+        pathEl.setAttribute('stroke-linecap', engine.CAP[el.ujung] || 'round')
+        pathEl.setAttribute('stroke-linejoin', el.ujung === 'datar' ? 'miter' : 'round')
+        svg.appendChild(pathEl)
+        box.appendChild(svg)
+        sec.appendChild(box)
+      } else if (el.tipe === 'chart') {
+        box.style.overflow = 'hidden'
+        if (el.radius) box.style.borderRadius = el.radius + 'px'
+        box.innerHTML = engine.chartSvgString(el, tokens)
+        sec.appendChild(box)
+      } else if (el.tipe === 'gambar') {
+        const src = imgMap.get(el.src)
+        box.style.overflow = 'hidden'
+        if (el.radius) box.style.borderRadius = el.radius + 'px'
+        if (src) {
+          const img = document.createElement('img')
+          img.src = src
+          img.style.width = '100%'
+          img.style.height = '100%'
+          img.style.objectFit = el.fit === 'contain' ? 'contain' : 'cover'
+          img.style.display = 'block'
+          box.appendChild(img)
+          imgsToDecode.push(img)
+        }
+        sec.appendChild(box)
+      }
+    }
+    root.appendChild(sec)
+  })
+
+  document.body.appendChild(root)
+  if (imgsToDecode.length) {
+    await Promise.all(imgsToDecode.map(im => im.decode().catch(() => {})))
+  }
+  await document.fonts.ready
+  await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)))
+  return { ok: true, judul: doc.judul, pages: doc.artboards.length }
 }

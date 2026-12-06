@@ -5,7 +5,7 @@
 // whitespace, wall-of-text, visual balance, 60-30-10 color discipline, spacing rhythm,
 // near-miss alignment, and Brand Kit consistency.
 // Returns { masalah: [], saran: [], skor: 0..100, metrik: [...] }.
-const TIPE = ['teks', 'kotak', 'elips', 'gambar', 'path', 'grup']
+const TIPE = ['teks', 'kotak', 'elips', 'gambar', 'path', 'grup', 'chart']
 
 function hexRgb(c) {
   let s = String(c || '').trim().replace(/^#/, '')

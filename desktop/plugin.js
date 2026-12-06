@@ -31,7 +31,7 @@ function resetStore() {
     ctx: null, folder: null, files: [], file: null, doc: null, ab: null, sel: [], edit: null,
     zoom: 0.4, pan: { x: 60, y: 60 }, tool: 'pilih', undo: [], redo: [], lastSnap: 0,
     dirty: false, saving: false, lastMtime: 0, status: '', fase: 'muat', pesan: '',
-    img: {}, menu: null, modal: null, present: null, guides: [], ikuti: true, skala: 2, panelKiri: false, panelKanan: true,
+    img: {}, menu: null, modal: null, present: null, guides: [], marquee: null, measure: null, rightTab: 'props', ikuti: true, skala: 2, panelKiri: false, panelKanan: true,
     tema: 'terang', documentBusy: false, robot: true, bot: null, sorot: new Set(), muncul: new Set(), botPlan: null, agenTarget: null, propAb: false, film: true, fokus: false,
     chatConfig: null, chatConfigLoaded: false, chatBusy: false, chatDrawerOpen: false, chatDrawerMin: false,
     chatLog: [], chatHistory: [], chatAbort: null, chatDraft: '', chatAttachments: []
@@ -40,7 +40,7 @@ function resetStore() {
 resetStore()
 let ver = 0
 const subs = new Set()
-const emit = () => { if (S.doc) { sinkronKomponen(S.doc); terapkanTata(S.doc) } ver++; subs.forEach(f => f()) }
+const emit = () => { if (S.doc) { sinkronKomponen(S.doc); terapkanTata(S.doc) } ver++; subs.forEach(f => f()); laporBridge() }
 const useStore = () => useSyncExternalStore(f => { subs.add(f); return () => subs.delete(f) }, () => ver)
 
 const uid = p => (p || 'e') + Math.random().toString(36).slice(2, 8)
@@ -95,7 +95,9 @@ let _mctx = null
 const mctx = () => _mctx || (_mctx = document.createElement('canvas').getContext('2d'))
 // nama font aman (huruf, angka, spasi) — dipakai di CSS font & URL Google Fonts
 const namaFont = f => String(f || 'Plus Jakarta Sans').replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Plus Jakarta Sans'
-const fontStr = el => `${el.miring ? 'italic ' : ''}${el.tebal || 400} ${el.ukuran || 32}px "${namaFont(el.font)}", sans-serif`
+const abTokens = (ab, doc = S.doc) => (doc?.tokens || ab?.tokens) ? mergeTokens(doc?.tokens, ab?.tokens) : null
+const fontAktif = (el, tokens = null) => namaFont(tokens ? resolveTokenValue(el.font, tokens, 'Plus Jakarta Sans') : el.font)
+const fontStr = (el, tokens = null) => `${el.miring ? 'italic ' : ''}${el.tebal || 400} ${el.ukuran || 32}px "${fontAktif(el, tokens)}", sans-serif`
 // Font apa pun dari Google Fonts dimuat otomatis saat pertama dipakai. Font sistem tidak diunduh.
 const FONT_SISTEM = new Set(['Segoe UI', 'Arial', 'Georgia', 'Impact', 'Times New Roman', 'Courier New', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Helvetica', 'system-ui', 'sans-serif', 'serif', 'monospace'])
 const FONT_POPULER = ['Plus Jakarta Sans', 'Inter', 'Poppins', 'Montserrat', 'DM Sans', 'Manrope', 'Outfit', 'Sora', 'Space Grotesk', 'Urbanist', 'Lexend', 'Figtree', 'Nunito', 'Rubik', 'Work Sans', 'Raleway', 'Lato', 'Open Sans', 'Roboto', 'Barlow', 'Archivo', 'Syne', 'Unbounded', 'Bricolage Grotesque', 'Instrument Sans', 'Playfair Display', 'DM Serif Display', 'Fraunces', 'Instrument Serif', 'Cormorant Garamond', 'Libre Baskerville', 'Lora', 'Merriweather', 'Bebas Neue', 'Anton', 'Oswald', 'Archivo Black', 'Abril Fatface', 'Righteous', 'Pacifico', 'Caveat', 'Dancing Script', 'Permanent Marker', 'Space Mono', 'JetBrains Mono', 'IBM Plex Mono', 'Segoe UI', 'Arial', 'Georgia', 'Impact']
@@ -116,14 +118,19 @@ function muatFont(font, tebal = 400, miring = false) {
   })()
   return FONT[kunci]
 }
-const fontGagal = el => FONT[`${namaFont(el.font)}|${Math.round(Math.min(900, Math.max(100, Number(el.tebal) || 400)) / 100) * 100}|${el.miring ? 1 : 0}`] === 'gagal'
+const fontGagal = (el, tokens = null) => FONT[`${fontAktif(el, tokens)}|${Math.round(Math.min(900, Math.max(100, Number(el.tebal) || 400)) / 100) * 100}|${el.miring ? 1 : 0}`] === 'gagal'
 async function muatFontDoc(doc) {
-  const semua = doc.artboards.flatMap(ab => ab.elemen.filter(e => e.tipe === 'teks'))
-  await Promise.all(semua.map(e => muatFont(e.font, e.tebal, e.miring)))
+  const janji = []
+  for (const ab of doc.artboards || []) {
+    const t = abTokens(ab, doc)
+    for (const e of ab.elemen || []) if (e.tipe === 'teks') janji.push(muatFont(fontAktif(e, t), e.tebal, e.miring))
+  }
+  await Promise.all(janji)
 }
-function layoutTeks(el) {
-  if (el.font && !FONT_SISTEM.has(namaFont(el.font))) muatFont(el.font, el.tebal, el.miring)
-  const c = mctx(); c.font = fontStr(el)
+function layoutTeks(el, tokens = null) {
+  const fn = fontAktif(el, tokens)
+  if (el.font && !FONT_SISTEM.has(fn)) muatFont(fn, el.tebal, el.miring)
+  const c = mctx(); c.font = fontStr(el, tokens)
   const sp = el.spasi || 0, W = el.w || 400
   const lebar = s => c.measureText(s).width + sp * Math.max(0, s.length - 1)
   const isi = el.kapital ? String(el.teks ?? '').toUpperCase() : String(el.teks ?? '')
@@ -139,7 +146,7 @@ function layoutTeks(el) {
   const lh = (el.ukuran || 32) * (el.lh || 1.2)
   return { lines, lh, h: Math.max(lh, lines.length * lh) }
 }
-const tinggi = el => el.tipe === 'teks' ? layoutTeks(el).h : (el.h || 100)
+const tinggi = (el, tokens = null) => el.tipe === 'teks' ? layoutTeks(el, tokens).h : (el.h || 100)
 // path: data SVG `d` di ruang koordinat `vb` [lebar, tinggi] (default = ukuran elemen), diregangkan ke w×h.
 // Tebal garis dalam px elemen; ujung "bulat" | "datar" | "kotak".
 function skalaPath(el) {
@@ -363,6 +370,554 @@ function tampilBertahap(abBaru, abLama, belum) {
 }
 /* </agen> */
 
+/* <tokens> — disalin otomatis dari server/tokens.js oleh scripts/build.js, jangan diedit di sini */
+// Design Tokens engine for Kanvas Studio Scene Graph v2 (single source: synced to desktop/plugin.js by scripts/build.js).
+// Pure JS, zero imports & zero DOM so server (ops, layout, pptx, codegen, fast-qa, render) and browser share identical resolution.
+
+const DEFAULT_TOKENS = {
+  colors: {
+    bg: '#FFFFFF',
+    surface: '#F4F5F8',
+    ink: '#101634',
+    body: '#3B425E',
+    muted: '#6B7280',
+    accent: '#FF4D3D',
+    accentInk: '#FFFFFF',
+    border: '#E2E6F0'
+  },
+  fonts: {
+    display: 'Plus Jakarta Sans',
+    body: 'Inter',
+    mono: 'IBM Plex Mono'
+  },
+  radius: { sm: 6, md: 14, lg: 24, pill: 999 },
+  spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+}
+
+const TOKEN_PRESETS = {
+  'studio-light': {
+    label: 'Studio Light',
+    colors: { bg: '#FFFFFF', surface: '#F4F5F8', ink: '#101634', body: '#3B425E', muted: '#6B7280', accent: '#FF4D3D', accentInk: '#FFFFFF', border: '#E2E6F0' },
+    fonts: { display: 'Plus Jakarta Sans', body: 'Inter', mono: 'IBM Plex Mono' },
+    radius: { sm: 6, md: 14, lg: 24, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  },
+  'midnight-amber': {
+    label: 'Midnight Amber',
+    colors: { bg: '#0C1222', surface: '#162036', ink: '#F8FAFC', body: '#CBD5E1', muted: '#94A3B8', accent: '#F59E0B', accentInk: '#0F172A', border: '#273552' },
+    fonts: { display: 'Playfair Display', body: 'Inter', mono: 'IBM Plex Mono' },
+    radius: { sm: 4, md: 12, lg: 20, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  },
+  'forest-terracotta': {
+    label: 'Forest Terracotta',
+    colors: { bg: '#F6F3EC', surface: '#FFFFFF', ink: '#16362C', body: '#354E45', muted: '#637A72', accent: '#C85A32', accentInk: '#FFFFFF', border: '#DCD6C8' },
+    fonts: { display: 'Instrument Serif', body: 'Plus Jakarta Sans', mono: 'IBM Plex Mono' },
+    radius: { sm: 6, md: 14, lg: 22, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  },
+  'swiss-editorial': {
+    label: 'Swiss Editorial',
+    colors: { bg: '#F4F1EA', surface: '#EAE5DA', ink: '#111111', body: '#33312E', muted: '#66625B', accent: '#E03E2D', accentInk: '#FFFFFF', border: '#111111' },
+    fonts: { display: 'Archivo', body: 'Inter', mono: 'IBM Plex Mono' },
+    radius: { sm: 0, md: 4, lg: 8, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  },
+  'obsidian-lime': {
+    label: 'Obsidian Lime',
+    colors: { bg: '#0B0D10', surface: '#161A21', ink: '#F5F7FA', body: '#C4CBD6', muted: '#8590A2', accent: '#A3E635', accentInk: '#0B0D10', border: '#262C36' },
+    fonts: { display: 'Space Grotesk', body: 'Inter', mono: 'IBM Plex Mono' },
+    radius: { sm: 8, md: 16, lg: 26, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  },
+  'corporate-slate': {
+    label: 'Corporate Slate',
+    colors: { bg: '#F8FAFC', surface: '#FFFFFF', ink: '#0F172A', body: '#334155', muted: '#64748B', accent: '#2563EB', accentInk: '#FFFFFF', border: '#E2E8F0' },
+    fonts: { display: 'Plus Jakarta Sans', body: 'Inter', mono: 'IBM Plex Mono' },
+    radius: { sm: 6, md: 12, lg: 18, pill: 999 },
+    spacing: { xs: 8, sm: 16, md: 24, lg: 40 }
+  }
+}
+
+const TOKEN_REF_RE = /^\$(colors?|fonts?|radius|spac(?:e|ing))\.([A-Za-z0-9_-]{1,40})$/
+const TOKEN_GROUP_MAP = {
+  color: 'colors', colors: 'colors',
+  font: 'fonts', fonts: 'fonts',
+  radius: 'radius',
+  space: 'spacing', spacing: 'spacing'
+}
+
+function isTokenRef(v) {
+  return typeof v === 'string' && TOKEN_REF_RE.test(v.trim())
+}
+
+function parseTokenRef(v) {
+  if (typeof v !== 'string') return null
+  const m = TOKEN_REF_RE.exec(v.trim())
+  if (!m) return null
+  return { group: TOKEN_GROUP_MAP[m[1]], key: m[2] }
+}
+
+function normHexToken(c) {
+  if (typeof c !== 'string') return null
+  const s = c.trim()
+  if (/^#[0-9a-f]{3}$/i.test(s)) return '#' + [...s.slice(1)].map(ch => ch + ch).join('').toUpperCase()
+  if (/^#[0-9a-f]{6}$/i.test(s) || /^#[0-9a-f]{8}$/i.test(s)) return s.toUpperCase()
+  return null
+}
+
+function cleanFontToken(f) {
+  const s = String(f || '').replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64)
+  return s || null
+}
+
+function mergeTokens(base = null, override = null) {
+  const out = {
+    colors: { ...DEFAULT_TOKENS.colors },
+    fonts: { ...DEFAULT_TOKENS.fonts },
+    radius: { ...DEFAULT_TOKENS.radius },
+    spacing: { ...DEFAULT_TOKENS.spacing }
+  }
+  for (const src of [base, override]) {
+    if (!src || typeof src !== 'object') continue
+    if (src.colors && typeof src.colors === 'object') {
+      for (const [k, v] of Object.entries(src.colors)) {
+        const hx = normHexToken(v)
+        if (hx && /^[A-Za-z0-9_-]{1,40}$/.test(k)) out.colors[k] = hx
+      }
+    }
+    if (src.fonts && typeof src.fonts === 'object') {
+      for (const [k, v] of Object.entries(src.fonts)) {
+        const fn = cleanFontToken(v)
+        if (fn && /^[A-Za-z0-9_-]{1,40}$/.test(k)) out.fonts[k] = fn
+      }
+    }
+    for (const grp of ['radius', 'spacing']) {
+      if (src[grp] && typeof src[grp] === 'object') {
+        for (const [k, v] of Object.entries(src[grp])) {
+          const n = Number(v)
+          if (Number.isFinite(n) && n >= 0 && n <= 999 && /^[A-Za-z0-9_-]{1,40}$/.test(k)) out[grp][k] = Math.round(n * 100) / 100
+        }
+      }
+    }
+  }
+  return out
+}
+function resolveTokenValue(val, tokens, fallback = undefined) {
+  if (!isTokenRef(val)) return val
+  const parsed = parseTokenRef(val)
+  if (!parsed) return fallback !== undefined ? fallback : val
+  const t = tokens || DEFAULT_TOKENS
+  const v = t[parsed.group]?.[parsed.key] ?? DEFAULT_TOKENS[parsed.group]?.[parsed.key]
+  return v !== undefined ? v : (fallback !== undefined ? fallback : val)
+}
+
+function resolveFillTokens(fill, tokens) {
+  if (!fill) return fill
+  if (typeof fill === 'string') return resolveTokenValue(fill, tokens, fill)
+  if (typeof fill === 'object' && Array.isArray(fill.warna)) {
+    return { ...fill, warna: fill.warna.map(c => resolveTokenValue(c, tokens, c)) }
+  }
+  return fill
+}
+
+function resolvePaddingTokens(padding, tokens) {
+  if (Array.isArray(padding)) return padding.map(v => Number(resolveTokenValue(v, tokens, 0)) || 0)
+  if (isTokenRef(padding)) return Number(resolveTokenValue(padding, tokens, 0)) || 0
+  return padding
+}
+
+function resolveElementTokens(el, tokens) {
+  if (!el || typeof el !== 'object') return el
+  const t = tokens || DEFAULT_TOKENS
+  let out = null
+  const set = (k, v) => { if (!out) out = { ...el }; out[k] = v }
+  if (el.fill !== undefined) {
+    const f = resolveFillTokens(el.fill, t)
+    if (f !== el.fill) set('fill', f)
+  }
+  if (isTokenRef(el.warna)) set('warna', resolveTokenValue(el.warna, t, '#101634'))
+  if (isTokenRef(el.font)) set('font', resolveTokenValue(el.font, t, 'Plus Jakarta Sans'))
+  if (isTokenRef(el.radius)) set('radius', Number(resolveTokenValue(el.radius, t, 0)) || 0)
+  if (isTokenRef(el.accent)) set('accent', resolveTokenValue(el.accent, t, t.colors.accent))
+  if (el.garis && typeof el.garis === 'object' && isTokenRef(el.garis.warna)) {
+    set('garis', { ...el.garis, warna: resolveTokenValue(el.garis.warna, t, '#101634') })
+  }
+  if (el.tata && typeof el.tata === 'object') {
+    const jRef = isTokenRef(el.tata.jarak)
+    const pRef = isTokenRef(el.tata.padding) || (Array.isArray(el.tata.padding) && el.tata.padding.some(isTokenRef))
+    if (jRef || pRef) {
+      set('tata', {
+        ...el.tata,
+        ...(jRef ? { jarak: Number(resolveTokenValue(el.tata.jarak, t, 0)) || 0 } : {}),
+        ...(pRef ? { padding: resolvePaddingTokens(el.tata.padding, t) } : {})
+      })
+    }
+  }
+  return out || el
+}
+
+function resolveDocTokens(doc) {
+  if (!doc || typeof doc !== 'object') return doc
+  const cloned = JSON.parse(JSON.stringify(doc))
+  const docTokens = mergeTokens(cloned.tokens)
+  for (const ab of cloned.artboards || []) {
+    const t = ab.tokens ? mergeTokens(docTokens, ab.tokens) : docTokens
+    if (ab.bg !== undefined) ab.bg = resolveFillTokens(ab.bg, t)
+    if (Array.isArray(ab.elemen)) {
+      ab.elemen = ab.elemen.map(el => resolveElementTokens(el, t))
+    }
+  }
+  return cloned
+}
+
+function tokenLum(hex) {
+  const h = normHexToken(hex)
+  if (!h) return null
+  const rgb = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+  const ch = v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
+}
+
+function tokenSat(hex) {
+  const h = normHexToken(hex)
+  if (!h) return 0
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b)
+  if (mx === mn) return 0
+  const l = (mx + mn) / 2
+  return l > 0.5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn)
+}
+
+/** Deterministically infer initial Design Tokens from an existing v1/v2 document. */
+function extractTokensFromDoc(doc) {
+  if (doc?.tokens && typeof doc.tokens === 'object') return mergeTokens(doc.tokens)
+  const bgCounts = new Map(), surfCounts = new Map(), inkCounts = new Map(), accentCounts = new Map()
+  const displayFonts = new Map(), bodyFonts = new Map(), radii = []
+  const bump = (m, k, w = 1) => { if (k) m.set(k, (m.get(k) || 0) + w) }
+  const topOf = (m, fb) => {
+    let best = fb, bestW = -1
+    for (const [k, w] of m) if (w > bestW) { best = k; bestW = w }
+    return best
+  }
+  for (const ab of doc?.artboards || []) {
+    const abBg = normHexToken(typeof ab.bg === 'string' ? ab.bg : ab.bg?.warna?.[0])
+    if (abBg) bump(bgCounts, abBg, 10)
+    const abArea = Math.max(1, (ab.w || 1920) * (ab.h || 1080))
+    for (const el of ab.elemen || []) {
+      if (el.sembunyi) continue
+      if (el.tipe === 'teks') {
+        const col = normHexToken(el.warna)
+        const sz = Number(el.ukuran) || 24
+        if (col) {
+          if (tokenSat(col) >= 0.38 && sz <= 28) bump(accentCounts, col, 3)
+          else bump(inkCounts, col, sz >= 32 ? 4 : 2)
+        }
+        const f = cleanFontToken(el.font)
+        if (f) {
+          if (sz >= 34 || (sz >= 26 && (Number(el.tebal) || 400) >= 700)) bump(displayFonts, f, 2)
+          else bump(bodyFonts, f, 1)
+        }
+      } else {
+        const fHex = normHexToken(typeof el.fill === 'string' ? el.fill : el.fill?.warna?.[0])
+        const area = Math.max(1, (el.w || 100) * (el.h || 100))
+        if (fHex && fHex !== abBg) {
+          if (tokenSat(fHex) >= 0.35 && area < abArea * 0.45) bump(accentCounts, fHex, 4)
+          else if (area >= abArea * 0.04 && area < abArea * 0.75) bump(surfCounts, fHex, 3)
+        }
+        const r = Number(el.radius)
+        if (Number.isFinite(r) && r > 0 && r < 200) radii.push(r)
+      }
+    }
+  }
+  const bg = topOf(bgCounts, DEFAULT_TOKENS.colors.bg)
+  const dark = (tokenLum(bg) ?? 1) < 0.25
+  const surface = topOf(surfCounts, dark ? '#1E293B' : '#F4F5F8')
+  const ink = topOf(inkCounts, dark ? '#F8FAFC' : '#101634')
+  const accent = topOf(accentCounts, DEFAULT_TOKENS.colors.accent)
+  const accentInk = (tokenLum(accent) ?? 0.5) > 0.45 ? '#0F172A' : '#FFFFFF'
+  radii.sort((a, b) => a - b)
+  const mdR = radii.length ? radii[Math.floor(radii.length / 2)] : DEFAULT_TOKENS.radius.md
+  const display = topOf(displayFonts, topOf(bodyFonts, DEFAULT_TOKENS.fonts.display))
+  const body = topOf(bodyFonts, display)
+  return mergeTokens({
+    colors: {
+      bg, surface, ink,
+      body: dark ? '#CBD5E1' : '#3B425E',
+      muted: dark ? '#94A3B8' : '#6B7280',
+      accent, accentInk,
+      border: dark ? '#334155' : '#E2E6F0'
+    },
+    fonts: { display, body, mono: DEFAULT_TOKENS.fonts.mono },
+    radius: { sm: Math.max(0, Math.round(mdR * 0.45)), md: Math.round(mdR), lg: Math.round(mdR * 1.6), pill: 999 },
+    spacing: { ...DEFAULT_TOKENS.spacing }
+  })
+}
+
+/**
+ * Bind matching literal properties in a document to $token references (non-destructive:
+ * only binds properties that match the extracted/current token values so manual overrides stay intact).
+ */
+function bindDocLiteralsToTokens(doc, tokens = null) {
+  const t = mergeTokens(tokens || doc.tokens || extractTokensFromDoc(doc))
+  doc.tokens = t
+  const colorToRef = new Map()
+  for (const key of ['bg', 'surface', 'accent', 'ink', 'body', 'muted', 'border', 'accentInk']) {
+    const hx = normHexToken(t.colors[key])
+    if (hx && !colorToRef.has(hx)) colorToRef.set(hx, `$color.${key}`)
+  }
+  const fontDisp = cleanFontToken(t.fonts.display)?.toLowerCase()
+  const fontBody = cleanFontToken(t.fonts.body)?.toLowerCase()
+  const fontMono = cleanFontToken(t.fonts.mono)?.toLowerCase()
+  let bound = 0
+  for (const ab of doc.artboards || []) {
+    const abHex = normHexToken(ab.bg)
+    if (abHex && abHex === normHexToken(t.colors.bg)) { ab.bg = '$color.bg'; bound++ }
+    for (const el of ab.elemen || []) {
+      if (el.tipe === 'teks') {
+        const wHex = normHexToken(el.warna)
+        if (wHex && colorToRef.has(wHex)) { el.warna = colorToRef.get(wHex); bound++ }
+        const fn = cleanFontToken(el.font)?.toLowerCase()
+        if (fn) {
+          const isDisplay = (Number(el.ukuran) || 24) >= 34 || ((Number(el.ukuran) || 24) >= 26 && (Number(el.tebal) || 400) >= 700)
+          if (fn === fontMono && /mono|code|courier/i.test(fn)) { el.font = '$font.mono'; bound++ }
+          else if (isDisplay && fn === fontDisp) { el.font = '$font.display'; bound++ }
+          else if (!isDisplay && fn === fontBody) { el.font = '$font.body'; bound++ }
+        }
+      } else {
+        const fHex = normHexToken(el.fill)
+        if (fHex && colorToRef.has(fHex)) { el.fill = colorToRef.get(fHex); bound++ }
+        if (el.garis?.warna) {
+          const gHex = normHexToken(el.garis.warna)
+          if (gHex && colorToRef.has(gHex)) { el.garis = { ...el.garis, warna: colorToRef.get(gHex) }; bound++ }
+        }
+        if (typeof el.radius === 'number' && el.radius > 0 && el.radius < 200) {
+          if (Math.abs(el.radius - t.radius.md) <= 3) { el.radius = '$radius.md'; bound++ }
+          else if (Math.abs(el.radius - t.radius.sm) <= 2) { el.radius = '$radius.sm'; bound++ }
+          else if (Math.abs(el.radius - t.radius.lg) <= 4) { el.radius = '$radius.lg'; bound++ }
+        }
+      }
+    }
+  }
+  return bound
+}
+
+/** Update document or artboard tokens safely; supports named preset or partial set object. */
+function applyTokenUpdates(doc, { preset = null, set = null, scope = 'document', artboard = null, bind = false } = {}) {
+  if (!doc || typeof doc !== 'object') throw new Error('Invalid document')
+  if (bind && !doc.tokens) bindDocLiteralsToTokens(doc)
+  const presetObj = preset && TOKEN_PRESETS[preset] ? TOKEN_PRESETS[preset] : null
+  if (preset && !presetObj) throw new Error(`Unknown token preset "${preset}". Options: ${Object.keys(TOKEN_PRESETS).join(', ')}`)
+  const patch = presetObj ? mergeTokens(presetObj, set || {}) : set
+  if (!patch || typeof patch !== 'object') throw new Error('Provide "set" or "preset" for token update')
+  if (scope === 'artboard') {
+    const ab = (doc.artboards || []).find(a => a.id === artboard)
+    if (!ab) throw new Error(`Artboard "${artboard}" does not exist`)
+    const cur = ab.tokens || {}
+    ab.tokens = {
+      ...(cur.colors || patch.colors ? { colors: { ...(cur.colors || {}), ...(cleanPartialGroup('colors', patch.colors)) } } : {}),
+      ...(cur.fonts || patch.fonts ? { fonts: { ...(cur.fonts || {}), ...(cleanPartialGroup('fonts', patch.fonts)) } } : {}),
+      ...(cur.radius || patch.radius ? { radius: { ...(cur.radius || {}), ...(cleanPartialGroup('radius', patch.radius)) } } : {}),
+      ...(cur.spacing || patch.spacing ? { spacing: { ...(cur.spacing || {}), ...(cleanPartialGroup('spacing', patch.spacing)) } } : {})
+    }
+    return ab.tokens
+  }
+  const base = doc.tokens ? mergeTokens(doc.tokens) : extractTokensFromDoc(doc)
+  doc.tokens = mergeTokens(base, patch)
+  if (!doc.versi || doc.versi < 2) doc.versi = 2
+  return doc.tokens
+}
+
+function cleanPartialGroup(group, obj) {
+  if (!obj || typeof obj !== 'object') return {}
+  const out = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(k)) continue
+    if (group === 'colors') {
+      const hx = normHexToken(v)
+      if (hx) out[k] = hx
+    } else if (group === 'fonts') {
+      const fn = cleanFontToken(v)
+      if (fn) out[k] = fn
+    } else {
+      const n = Number(v)
+      if (Number.isFinite(n) && n >= 0 && n <= 999) out[k] = Math.round(n * 100) / 100
+    }
+  }
+  return out
+}
+
+const DECK_VIBE_META = {
+  'midnight-amber': {
+    dark: '#0F172A', darkShadow: '#070B16', darkSurface: '#18223A', light: '#F8F5EE',
+    accent: '#F59E0B', display: 'Playfair Display', body: 'Inter', mono: 'IBM Plex Mono', radius: 12
+  },
+  'forest-terracotta': {
+    dark: '#16362C', darkShadow: '#081C16', darkSurface: '#1E4639', light: '#F6F3EC',
+    accent: '#C85A32', display: 'Instrument Serif', body: 'Plus Jakarta Sans', mono: 'IBM Plex Mono', radius: 14
+  },
+  'swiss-editorial': {
+    dark: '#111634', darkShadow: '#080A16', darkSurface: '#1B224A', light: '#F5F2EB',
+    accent: '#D93829', display: 'Archivo', body: 'Inter', mono: 'IBM Plex Mono', radius: 4
+  },
+  'obsidian-lime': {
+    dark: '#0B0D14', darkShadow: '#161B26', darkSurface: '#161B26', light: '#EFF2E9',
+    accent: '#C6F432', display: 'Space Grotesk', body: 'Inter', mono: 'IBM Plex Mono', radius: 14
+  },
+  'corporate-slate': {
+    dark: '#0F2942', darkShadow: '#071725', darkSurface: '#173A5C', light: '#FAF9F6',
+    accent: '#0D8A88', display: 'Plus Jakarta Sans', body: 'Inter', mono: 'IBM Plex Mono', radius: 12
+  },
+  'studio-light': {
+    dark: '#101634', darkShadow: '#080C20', darkSurface: '#1A224D', light: '#FFFFFF',
+    accent: '#FF4D3D', display: 'Plus Jakarta Sans', body: 'Inter', mono: 'IBM Plex Mono', radius: 14
+  }
+}
+
+function hexRgbTok(c) {
+  const h = normHexToken(c)
+  if (!h) return null
+  return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
+}
+function lumTok(hex) {
+  const rgb = hexRgbTok(hex)
+  if (!rgb) return 0.5
+  const ch = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
+}
+function contrastTok(a, b) {
+  const la = lumTok(a), lb = lumTok(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+function tintTok(a, b, amt) {
+  const ra = hexRgbTok(a) || [255, 255, 255], rb = hexRgbTok(b) || [16, 22, 52]
+  return '#' + ra.map((v, i) => Math.round(v + (rb[i] - v) * amt).toString(16).padStart(2, '0')).join('').toUpperCase()
+}
+function readableInkTok(fg, bg, fallbackDark, fallbackLight) {
+  if (contrastTok(fg, bg) >= 4.5) return fg
+  return contrastTok(fallbackDark, bg) >= contrastTok(fallbackLight, bg) ? fallbackDark : fallbackLight
+}
+function isAccentLikeHex(hex) {
+  const rgb = hexRgbTok(hex)
+  if (!rgb) return false
+  const mx = Math.max(...rgb), mn = Math.min(...rgb)
+  return (mx - mn) >= 58 && mx >= 110
+}
+
+/**
+ * 1-Click Vibe Reskinner (0 credits): cleanly restyles BOTH Scene Graph v2 token-bound documents
+ * and dual-polarity multi-slide presentation decks (keeping dark cinematic covers/closings dark
+ * while restyling light content slides, cards, charts, borders, accents, and fonts).
+ */
+function restyleDeckTheme(doc, presetId) {
+  if (!doc || typeof doc !== 'object') throw new Error('Invalid document')
+  const presetObj = TOKEN_PRESETS[presetId]
+  const meta = DECK_VIBE_META[presetId]
+  if (!presetObj || !meta) throw new Error(`Unknown vibe preset "${presetId}". Options: ${Object.keys(TOKEN_PRESETS).join(', ')}`)
+
+  // Detect whether document already uses explicit $token refs
+  let tokenRefs = 0
+  for (const ab of doc.artboards || []) {
+    if (isTokenRef(ab.bg)) tokenRefs++
+    for (const el of ab.elemen || []) {
+      if (isTokenRef(el.fill) || isTokenRef(el.warna) || isTokenRef(el.font) || isTokenRef(el.radius)) tokenRefs++
+    }
+  }
+
+  const prevTema = doc.tema || null
+  // Always update doc.tokens (and doc.tema if present)
+  doc.tokens = mergeTokens(presetObj)
+  if (prevTema || (doc.artboards?.length > 1 && tokenRefs === 0)) doc.tema = presetId
+
+  // If document is primarily token-bound, tokens alone handle live styling non-destructively!
+  if (tokenRefs >= 2 && !prevTema) {
+    if (!doc.versi || doc.versi < 2) doc.versi = 2
+    return doc.tokens
+  }
+
+  // Dual-polarity deck restyle for literal-styled slides (e.g. kanvas_presentation decks)
+  const oldMeta = prevTema && DECK_VIBE_META[prevTema] ? DECK_VIBE_META[prevTema] : null
+  const lightSurface = tintTok(meta.light, meta.dark, 0.055)
+  const lightMuted = tintTok(meta.dark, meta.light, 0.28)
+  const lightRule = tintTok(meta.light, meta.dark, 0.2)
+  const darkMuted = tintTok(meta.light, meta.dark, 0.28)
+  const darkRule = tintTok(meta.dark, meta.light, 0.22)
+
+  for (const ab of doc.artboards || []) {
+    if (ab.meta?.role === 'before') continue
+    if (isTokenRef(ab.bg)) continue
+    const abBgHex = typeof ab.bg === 'string' ? ab.bg : (Array.isArray(ab.bg?.warna) ? ab.bg.warna[ab.bg.warna.length - 1] : '#FFFFFF')
+    const isDarkSlide = lumTok(abBgHex) < 0.28
+    const slideBg = isDarkSlide ? meta.dark : meta.light
+    const slideInk = isDarkSlide ? meta.light : meta.dark
+    const slideMuted = isDarkSlide ? darkMuted : lightMuted
+    const slideSurface = isDarkSlide ? meta.darkSurface : lightSurface
+    const slideRule = isDarkSlide ? darkRule : lightRule
+
+    ab.bg = isDarkSlide && typeof ab.bg === 'object' && Array.isArray(ab.bg?.warna)
+      ? { warna: [meta.darkShadow, meta.dark], sudut: ab.bg.sudut ?? 128 }
+      : slideBg
+    if (ab.vizTheme) {
+      ab.vizTheme = { ...ab.vizTheme, bg: slideBg, text: slideInk, accent: meta.accent, surface: slideSurface, muted: slideMuted, rule: slideRule, displayFont: meta.display, bodyFont: meta.body, monoFont: meta.mono }
+    }
+
+    const byId = new Map((ab.elemen || []).map(e => [e.id, e]))
+    // Pass 1: restyle all containers, shapes, borders, and charts first so parent fills are final
+    for (const el of ab.elemen || []) {
+      if (el.kunci) continue
+      if (el.tipe === 'chart') {
+        if (!isTokenRef(el.accent)) el.accent = meta.accent
+        if (el.chart && typeof el.chart === 'object' && !isTokenRef(el.chart.accent)) el.chart.accent = meta.accent
+      } else if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup' || el.tipe === 'path') {
+        if (typeof el.fill === 'string' && !isTokenRef(el.fill)) {
+          const fh = normHexToken(el.fill)
+          if (fh) {
+            if (isAccentLikeHex(fh)) el.fill = meta.accent
+            else if (fh === '#FFFFFF') el.fill = isDarkSlide ? meta.darkSurface : '#FFFFFF'
+            else if (lumTok(fh) < 0.25) el.fill = isDarkSlide ? meta.darkSurface : meta.dark
+            else el.fill = slideSurface
+          }
+        }
+        if (el.garis && typeof el.garis.warna === 'string' && !isTokenRef(el.garis.warna)) {
+          const gh = normHexToken(el.garis.warna)
+          el.garis = { ...el.garis, warna: gh && isAccentLikeHex(gh) ? meta.accent : slideRule }
+        }
+      }
+    }
+    // Pass 2: restyle all text elements against their final local background with guaranteed WCAG AA contrast
+    const localBgFor = el => {
+      for (let p = el.induk ? byId.get(el.induk) : null; p; p = p.induk ? byId.get(p.induk) : null) {
+        if (typeof p.fill === 'string' && !isTokenRef(p.fill)) return p.fill
+      }
+      return slideBg
+    }
+    for (const el of ab.elemen || []) {
+      if (el.kunci || el.tipe !== 'teks') continue
+      const isMono = /mono|consolas|courier/i.test(String(el.font || ''))
+      const isDisplay = (el.ukuran || 24) >= 34 || (oldMeta && el.font === oldMeta.display)
+      if (!isTokenRef(el.font)) el.font = isMono ? meta.mono : (isDisplay ? meta.display : meta.body)
+      if (!isTokenRef(el.warna)) {
+        const localBg = localBgFor(el)
+        const oldHex = normHexToken(el.warna)
+        const bgIsLight = lumTok(localBg) > 0.36
+        let nextColor = bgIsLight ? meta.dark : meta.light
+        if (oldHex && isAccentLikeHex(oldHex)) {
+          nextColor = contrastTok(meta.accent, localBg) >= 4.5 ? meta.accent : readableInkTok(slideInk, localBg, meta.dark, '#FFFFFF')
+        } else if (oldHex && bgIsLight) {
+          const cand = lumTok(oldHex) > 0.25 ? lightMuted : meta.dark
+          nextColor = readableInkTok(cand, localBg, meta.dark, '#FFFFFF')
+        } else if (oldHex) {
+          const cand = lumTok(oldHex) < 0.72 ? darkMuted : meta.light
+          nextColor = readableInkTok(cand, localBg, meta.dark, '#FFFFFF')
+        }
+        el.warna = readableInkTok(nextColor, localBg, meta.dark, '#FFFFFF')
+      }
+    }
+  }
+  return doc.tokens
+}
+/* </tokens> */
+
 /* ---------- GRUP & AUTO-LAYOUT ----------
    Grup = elemen `tipe: "grup"` (bingkai: bisa punya fill, radius, garis, bayangan). Anggotanya elemen biasa dengan
    `induk: "<id grup>"`; struktur tetap datar di `ab.elemen` (urutan: grup lalu seluruh keturunannya, berurutan).
@@ -374,9 +929,10 @@ function tampilBertahap(abBaru, abLama, belum) {
    Ukuran anggota di dalam grup ber-tata: `lebar` / `tinggi` = "isi" untuk memenuhi ruang grup.
    Hasil tata letak ditulis ke x/y/w/h anggota (di memori), jadi semua penggambar tinggal memakai x/y/w/h biasa. */
 const isGrup = e => e?.tipe === 'grup'
-function padding4(p) {
-  if (Array.isArray(p)) { const [a = 0, b = a, c = a, d = b] = p.map(Number); return [a, b, c, d] }
-  const n = Number(p) || 0; return [n, n, n, n]
+function padding4(p, tokens = null) {
+  const rp = tokens ? resolvePaddingTokens(p, tokens) : p
+  if (Array.isArray(rp)) { const [a = 0, b = a, c = a, d = b] = rp.map(Number); return [a, b, c, d] }
+  const n = Number(rp) || 0; return [n, n, n, n]
 }
 // urutkan elemen artboard supaya setiap grup langsung diikuti keturunannya (urutan relatif tetap)
 function urutPohon(els) {
@@ -400,57 +956,52 @@ function keturunan(ab, id, m = anakDari(ab)) {
   const out = [], jalan = x => { for (const c of m.get(x) || []) { out.push(c); jalan(c.id) } }
   jalan(id); return out
 }
-function lebarAlami(el) {
-  const c = mctx(); c.font = fontStr(el); const sp = el.spasi || 0
+function lebarAlami(el, tokens = null) {
+  const c = mctx(); c.font = fontStr(el, tokens); const sp = el.spasi || 0
   const isi = el.kapital ? String(el.teks ?? '').toUpperCase() : String(el.teks ?? '')
   return Math.ceil(Math.max(1, ...isi.split('\n').map(s => c.measureText(s).width + sp * Math.max(0, s.length - 1)))) + 1
 }
 function terapkanTata(doc) {
   for (const ab of doc?.artboards || []) {
-    for (const e of ab.elemen) if (e.tipe === 'teks' && e.lebar === 'peluk') e.w = lebarAlami(e)
+    const tokens = abTokens(ab, doc)
+    for (const e of ab.elemen) if (e.tipe === 'teks' && e.lebar === 'peluk') e.w = lebarAlami(e, tokens)
     if (!ab.elemen.some(isGrup)) continue
     const m = anakDari(ab), byId = new Map(ab.elemen.map(e => [e.id, e]))
     const geserTurunan = (g, dx, dy) => { if (!dx && !dy) return; for (const d of keturunan(ab, g.id, m)) { d.x = (d.x || 0) + dx; d.y = (d.y || 0) + dy } }
-    const ukuranEl = e => ({ w: e.w || 100, h: tinggi(e) })
-    const paksa = new Set()   // 'id:w' / 'id:h' — ukuran yang ditentukan induk (isi / regang), jangan dipeluk ulang
-    // grup ber-tata tanpa ukuran eksplisit = memeluk isinya (seperti Figma)
-    // grup ber-tata tanpa ukuran eksplisit = memeluk isinya; dicatat sebagai "peluk" karena w/h hasil hitungan ikut tersimpan
+    const ukuranEl = e => ({ w: e.w || 100, h: tinggi(e, tokens) })
+    const paksa = new Set()
     for (const g of ab.elemen) if (isGrup(g) && g.tata) { if (g.lebar == null && g.w == null) g.lebar = 'peluk'; if (g.tinggi == null && g.h == null) g.tinggi = 'peluk' }
     const peluk = (g, k) => g[k === 'w' ? 'lebar' : 'tinggi'] === 'peluk'
-    // 1) dari dalam ke luar: hitung ukuran "peluk"
     const ukur = g => {
       const kids = (m.get(g.id) || []).filter(c => !c.sembunyi)
       kids.filter(isGrup).forEach(ukur)
       if (!g.tata || !kids.length) return
-      const [pt, pr, pb, pl] = padding4(g.tata.padding), baris = g.tata.arah === 'baris', jarak = Number(g.tata.jarak) || 0
+      const [pt, pr, pb, pl] = padding4(g.tata.padding, tokens), baris = g.tata.arah === 'baris', jarak = Number(resolveTokenValue(g.tata.jarak, tokens, 0)) || 0
       const uk = kids.map(ukuranEl)
       const utama = uk.reduce((a, u) => a + (baris ? u.w : u.h), 0) + jarak * (kids.length - 1)
       const silang = Math.max(0, ...uk.map(u => baris ? u.h : u.w))
       if (peluk(g, 'w') && !paksa.has(g.id + ':w')) g.w = Math.round((baris ? utama : silang) + pl + pr)
       if (peluk(g, 'h') && !paksa.has(g.id + ':h')) g.h = Math.round((baris ? silang : utama) + pt + pb)
     }
-    // 2) dari luar ke dalam: posisi & ukuran "isi"
     const tempatkan = g => {
       const kids = (m.get(g.id) || []).filter(c => !c.sembunyi)
       if (g.tata && kids.length) {
-        const [pt, pr, pb, pl] = padding4(g.tata.padding), baris = g.tata.arah === 'baris', jarak = Number(g.tata.jarak) || 0
+        const [pt, pr, pb, pl] = padding4(g.tata.padding, tokens), baris = g.tata.arah === 'baris', jarak = Number(resolveTokenValue(g.tata.jarak, tokens, 0)) || 0
         const x0 = (g.x || 0) + pl, y0 = (g.y || 0) + pt, iw = Math.max(0, (g.w || 0) - pl - pr), ih = Math.max(0, (g.h || 0) - pt - pb)
         const dalamUtama = baris ? iw : ih, dalamSilang = baris ? ih : iw, rata = g.tata.rata || 'awal'
-        // ukuran silang dulu (lebar teks memengaruhi tinggi teks di tata kolom)
         for (const c of kids) {
-          // "regang" meregangkan anggota, kecuali yang jelas minta ukuran sendiri (peluk / tetap)
           const silangSendiri = baris ? c.tinggi : c.lebar
           const isiSilang = silangSendiri === 'isi' || (rata === 'regang' && silangSendiri !== 'peluk' && silangSendiri !== 'tetap')
           if (!isiSilang) continue
           if (baris) { if (c.tipe !== 'teks') { c.h = Math.round(dalamSilang); paksa.add(c.id + ':h') } } else { c.w = Math.round(dalamSilang); paksa.add(c.id + ':w') }
         }
-        kids.filter(isGrup).forEach(ukur)   // tinggi grup anak bisa berubah setelah lebarnya dipaksa
+        kids.filter(isGrup).forEach(ukur)
         const isiUtama = c => (baris ? c.lebar : c.tinggi) === 'isi'
-        const tetap = kids.filter(c => !isiUtama(c)).reduce((a, c) => a + (baris ? (c.w || 100) : tinggi(c)), 0)
+        const tetap = kids.filter(c => !isiUtama(c)).reduce((a, c) => a + (baris ? (c.w || 100) : tinggi(c, tokens)), 0)
         const nIsi = kids.filter(isiUtama).length, sisa = dalamUtama - tetap - jarak * (kids.length - 1)
         for (const c of kids) if (isiUtama(c)) { const v = Math.max(1, Math.round(sisa / nIsi)); if (baris) { c.w = v; paksa.add(c.id + ':w') } else if (c.tipe !== 'teks') { c.h = v; paksa.add(c.id + ':h') } }
         kids.filter(isGrup).forEach(ukur)
-        const ukurUtama = c => baris ? (c.w || 100) : tinggi(c), ukurSilang = c => baris ? tinggi(c) : (c.w || 100)
+        const ukurUtama = c => baris ? (c.w || 100) : tinggi(c, tokens), ukurSilang = c => baris ? tinggi(c, tokens) : (c.w || 100)
         const total = kids.reduce((a, c) => a + ukurUtama(c), 0) + jarak * (kids.length - 1)
         const sebar = g.tata.sebar || 'awal', longgar = Math.max(0, dalamUtama - total)
         let pos = sebar === 'tengah' ? longgar / 2 : sebar === 'akhir' ? longgar : 0
@@ -824,13 +1375,149 @@ async function desainBaru(judul, preset) {
   await muatDaftar(); await buka(path)
 }
 
-/* =============== 4. VIEW: zoom & pan =============== */
-const VIEW = { el: null }
+/* =============== 4. VIEW: 60fps imperative zoom & pan + culling + PostMessage bridge =============== */
+const VIEW = { el: null }, WORLD = { el: null }, ZOOM_BTN = { el: null }
+let _vpEmitT = null, _lastSelKey = '', _lastViewKey = ''
+function kirimBridge(payload) {
+  try {
+    if (typeof window === 'undefined') return
+    const msg = { source: 'kanvas-engine', ...payload }
+    try { window.dispatchEvent(new CustomEvent('kanvas:bridge', { detail: msg })) } catch {}
+    if (!window.parent || window.parent === window) return
+    const origin = location.origin && location.origin !== 'null' ? location.origin : '*'
+    window.parent.postMessage(msg, origin)
+  } catch {}
+}
+function laporBridge() {
+  const view = S.fase === 'siap' && S.doc ? 'canvas' : (S.fase === 'pilih-file' ? 'home' : null)
+  if (view) {
+    const vk = view + '|' + (S.file || '')
+    if (vk !== _lastViewKey) {
+      _lastViewKey = vk
+      kirimBridge({ type: 'kanvas:view', view, file: S.file || null })
+    }
+  }
+  const items = S.doc ? terpilih() : []
+  const sk = (S.file || '') + '|' + (S.ab || '') + '|' + S.sel.join(',')
+  if (sk !== _lastSelKey) {
+    _lastSelKey = sk
+    kirimBridge({
+      type: 'kanvas:selection_changed',
+      file: S.file || null,
+      artboardId: S.ab || null,
+      selectedIds: [...S.sel],
+      selection: items.map(({ ab, el }) => ({ id: el.id, tipe: el.tipe, nama: el.nama || null, artboardId: ab.id, x: el.x, y: el.y, w: el.w, h: tinggi(el, abTokens(ab)) }))
+    })
+  }
+}
+function anchorRectSel() {
+  const items = terpilih()
+  if (!items.length || !VIEW.el) return null
+  const vr = VIEW.el.getBoundingClientRect()
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const { ab, el } of items) {
+    const t = abTokens(ab), hh = tinggi(el, t)
+    x0 = Math.min(x0, ab.x + (el.x || 0)); y0 = Math.min(y0, ab.y + (el.y || 0))
+    x1 = Math.max(x1, ab.x + (el.x || 0) + (el.w || 100)); y1 = Math.max(y1, ab.y + (el.y || 0) + hh)
+  }
+  return {
+    left: Math.round(vr.left + S.pan.x + x0 * S.zoom),
+    top: Math.round(vr.top + S.pan.y + y0 * S.zoom),
+    width: Math.round((x1 - x0) * S.zoom),
+    height: Math.round((y1 - y0) * S.zoom)
+  }
+}
+function picuCmdK() {
+  const items = terpilih()
+  kirimBridge({
+    type: 'kanvas:cmd_k',
+    file: S.file,
+    artboardId: S.ab,
+    selectedIds: [...S.sel],
+    selection: items.map(({ ab, el }) => ({ id: el.id, tipe: el.tipe, nama: el.nama || null, teks: el.tipe === 'teks' ? String(el.teks || '').slice(0, 48) : null, artboardId: ab.id })),
+    anchorRect: anchorRectSel()
+  })
+}
+function pasangBridge() {
+  if (typeof window === 'undefined' || window.__kvBridgeBound) return
+  window.__kvBridgeBound = true
+  window.addEventListener('message', async e => {
+    if (location.origin && location.origin !== 'null' && e.origin !== location.origin) return
+    const d = e.data
+    if (!d || typeof d !== 'object') return
+    if (d.type === 'kanvas:home') { S.fase = 'pilih-file'; S.sel = []; emit(); return }
+    if (d.type === 'kanvas:open_tokens') { if (S.doc) { S.panelKanan = true; S.propAb = true; S.rightTab = 'tokens'; emit() } return }
+    if (d.type === 'kanvas:apply_vibe' && typeof d.preset === 'string' && TOKEN_PRESETS[d.preset] && S.doc) {
+      ubah(doc => {
+        restyleDeckTheme(doc, d.preset)
+        kirimBridge({ type: 'kanvas:tokens_updated', file: S.file, tokens: doc.tokens, tema: doc.tema || d.preset })
+      })
+      host.notify({ kind: 'info', message: `Vibe "${TOKEN_PRESETS[d.preset].label}" diterapkan ke seluruh slide (0 kredit).` })
+      return
+    }
+    if (d.type === 'kanvas:fit') { fitSemua(); return }
+    if (d.type === 'kanvas:select' && (Array.isArray(d.ids) || Array.isArray(d.elementIds))) {
+      S.sel = (d.ids || d.elementIds).filter(id => cariEl(id))
+      if (d.artboardId && abById(d.artboardId)) S.ab = d.artboardId
+      emit(); tulisAktif(); return
+    }
+    if (d.type === 'kanvas:apply_doc' && d.doc && Array.isArray(d.doc.artboards)) {
+      snap()
+      S.doc = normalisasi(JSON.parse(JSON.stringify(d.doc)))
+      if (d.focusArtboard && abById(d.focusArtboard)) S.ab = d.focusArtboard
+      if (Array.isArray(d.touchedIds) && d.touchedIds.length) {
+        S.sorot = new Set(d.touchedIds)
+        setTimeout(() => { S.sorot = new Set(); emit() }, 2200)
+      }
+      bersihSel()
+      muatFontDoc(S.doc).then(() => emit()).catch(() => {})
+      if (d.persist !== false) tandaiUbah(); else { S.lastMtime = Date.now() + 2500; emit() }
+      if (d.fit) setTimeout(() => fitSemua(), 80)
+      return
+    }
+    if (d.type === 'kanvas:sync' && typeof d.file === 'string' && d.file) {
+      if (S.fase === 'siap' && S.file === d.file && S.doc) {
+        if (!S.dirty && !S.saving) {
+          const r = await S.ctx?.files?.readText(S.folder?.id || 'data', d.file).catch(() => null)
+          if (r?.ok) {
+            try {
+              const lamaDoc = S.doc, baru = normalisasi(JSON.parse(r.text))
+              snap(); S.doc = baru; S.lastMtime = r.mtimeMs || Date.now(); bersihSel()
+              if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, baru), lamaDoc)
+              emit()
+            } catch {}
+          }
+        }
+        if (d.fit) setTimeout(() => fitSemua(), 200)
+        return
+      }
+      if (d.forceOpen || S.fase !== 'siap' || S.ikuti) {
+        if (S.folder) { await muatDaftar(); await buka(d.file) }
+      }
+    }
+  })
+  kirimBridge({ type: 'kanvas:ready', version: '0.7.0', protocol: 1 })
+}
+function terapkanViewport({ flush = false } = {}) {
+  if (WORLD.el) WORLD.el.style.transform = `translate(${S.pan.x}px, ${S.pan.y}px) scale(${S.zoom})`
+  if (VIEW.el) VIEW.el.style.setProperty('--kv-z', String(S.zoom))
+  if (ZOOM_BTN.el) ZOOM_BTN.el.textContent = Math.round(S.zoom * 100) + '%'
+  clearTimeout(_vpEmitT)
+  if (flush) emit()
+  else _vpEmitT = setTimeout(() => emit(), 120)
+}
+function artboardTerlihat(ab) {
+  if (!ab || (S.doc?.artboards?.length || 0) <= 2 || ab.id === S.ab) return true
+  const v = ukuranView()
+  if (!v.w || !v.h) return true
+  const pad = 650 / Math.max(0.05, S.zoom)
+  const vx0 = -S.pan.x / S.zoom - pad, vy0 = -S.pan.y / S.zoom - pad
+  const vx1 = (v.w - S.pan.x) / S.zoom + pad, vy1 = (v.h - S.pan.y) / S.zoom + pad
+  return ab.x + ab.w >= vx0 && ab.x <= vx1 && ab.y + ab.h >= vy0 && ab.y <= vy1
+}
 function ukuranView() { const r = VIEW.el?.isConnected ? VIEW.el.getBoundingClientRect() : null; return r ? { w: r.width, h: r.height } : { w: 0, h: 0 } }
 function fitKotak(x, y, w, h, coba = 0) {
-  // area kanvas belum tampil (baru pindah desain) → tunggu sebentar, jangan menghitung zoom dari ukuran 0
   if (!ukuranView().w || !ukuranView().h) { if (coba < 40) setTimeout(() => fitKotak(x, y, w, h, coba + 1), 50); return }
-  // sisakan ruang untuk panel melayang yang sedang terbuka
   const v = ukuranView(), m = 40
   const panel = !S.fokus, hasChat = !!aktifChatHost()
   const kiri = panel && S.panelKiri ? 240 : 0, kanan = panel && (S.sel.length || S.propAb) ? 276 : 0
@@ -839,7 +1526,7 @@ function fitKotak(x, y, w, h, coba = 0) {
   const lw = Math.max(120, v.w - kiri - kanan - m * 2), lh = Math.max(120, v.h - atas - bawah - m * 2)
   S.zoom = Math.max(0.03, Math.min(4, Math.min(lw / w, lh / h)))
   S.pan = { x: kiri + m + (lw - w * S.zoom) / 2 - x * S.zoom, y: atas + m + (lh - h * S.zoom) / 2 - y * S.zoom }
-  emit()
+  terapkanViewport({ flush: true })
 }
 function fitAb(ab) { if (ab) fitKotak(ab.x, ab.y, ab.w, ab.h) }
 function fitSemua() {
@@ -849,7 +1536,31 @@ function fitSemua() {
 }
 function zoomDi(f, cx, cy) {
   const z = Math.max(0.03, Math.min(6, S.zoom * f))
-  S.pan = { x: cx - (cx - S.pan.x) * z / S.zoom, y: cy - (cy - S.pan.y) * z / S.zoom }; S.zoom = z; emit()
+  S.pan = { x: cx - (cx - S.pan.x) * z / S.zoom, y: cy - (cy - S.pan.y) * z / S.zoom }; S.zoom = z
+  terapkanViewport()
+}
+function toggleAutoLayoutSel() {
+  const items = terpilih(); if (!items.length) return
+  if (!bolehUbah(denganTurunan(items))) return
+  const tebakArah = list => {
+    if (list.length < 2) return 'kolom'
+    const xs = list.map(({ el }) => (el.x || 0) + (el.w || 100) / 2)
+    const ys = list.map(({ el }) => (el.y || 0) + tinggi(el) / 2)
+    return (Math.max(...xs) - Math.min(...xs)) > (Math.max(...ys) - Math.min(...ys)) ? 'baris' : 'kolom'
+  }
+  if (items.length === 1 && isGrup(items[0].el) && !items[0].el.salinan) {
+    const g = items[0].el, kids = keturunan(items[0].ab, g.id).filter(d => d.induk === g.id).map(el => ({ el }))
+    const arah = tebakArah(kids)
+    ubah(() => {
+      if (g.tata) delete g.tata
+      else { g.tata = { arah, jarak: 16, padding: 24, rata: arah === 'baris' ? 'tengah' : 'regang' }; g.lebar = arah === 'baris' ? 'peluk' : (g.lebar || 'tetap'); g.tinggi = 'peluk' }
+    })
+    return
+  }
+  const arah = tebakArah(items)
+  grupkanSel()
+  const g = terpilih()[0]?.el
+  if (g && isGrup(g)) ubah(() => { g.tata = { arah, jarak: 16, padding: 24, rata: arah === 'baris' ? 'tengah' : 'regang' }; g.lebar = arah === 'baris' ? 'peluk' : 'tetap'; g.tinggi = 'peluk' })
 }
 
 /* =============== 5. AKSI ELEMEN =============== */
@@ -1094,14 +1805,88 @@ function bentuk(g, el, x, y, w, h) {
   if (el.tipe === 'elips') g.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2)
   else g.roundRect(x, y, w, h, Math.min(el.radius || 0, w / 2, h / 2))
 }
+function chartSvgString(el, tokens = null) {
+  const t = tokens || DEFAULT_TOKENS
+  const c = el.chart && typeof el.chart === 'object' ? el.chart : {}
+  const title = el.title ?? c.title ?? el.judul ?? ''
+  const unit = el.unit ?? c.unit ?? el.satuan ?? ''
+  const w = Math.max(120, Number(el.w) || 680), hh = Math.max(100, Number(el.h) || 380)
+  const accent = resolveTokenValue(el.accent || c.accent || el.theme?.accent || '$color.accent', t, '#FF4D3D')
+  const surface = resolveTokenValue(el.fill || c.bg || el.theme?.bg || '$color.surface', t, '#FFFFFF')
+  const ink = resolveTokenValue(el.warna || el.theme?.text || '$color.ink', t, '#101634')
+  const muted = t.colors?.muted || '#64748B'
+  const border = t.colors?.border || '#E2E8F0'
+  const font = t.fonts?.body || 'Inter'
+  const rawItems = Array.isArray(el.data) && el.data.length ? el.data : (Array.isArray(c.data) && c.data.length ? c.data : null)
+  const items = rawItems || [{ label: 'Q1', value: 28 }, { label: 'Q2', value: 42 }, { label: 'Q3', value: 64 }]
+  const maxV = Math.max(1, ...items.map(d => Math.abs(Number(d.value) || 0)))
+  const pad = 28, top = title ? 66 : 32, bot = 44, plotW = Math.max(40, w - pad * 2), plotH = Math.max(40, hh - top - bot)
+  const ct = String(el.chartType || c.chartType || c.kind || el.jenis || 'bar').toLowerCase()
+  const parts = [`<rect x="0" y="0" width="${w}" height="${hh}" rx="${Number(resolveTokenValue(el.radius ?? '$radius.md', t, 14)) || 14}" fill="${xml(surface)}" stroke="${xml(border)}" stroke-width="1"/>`]
+  if (title) parts.push(`<text x="${pad}" y="40" font-family="${xml(t.fonts?.display || font)}, sans-serif" font-size="22" font-weight="700" fill="${xml(ink)}">${xml(title)}</text>`)
+  if (ct === 'donut' || ct === 'pie') {
+    const tot = items.reduce((a, d) => a + Math.max(0, Number(d.value) || 0), 0) || 1
+    const r = Math.min(plotW * 0.28, plotH * 0.42), cx = pad + r + 24, cy = top + plotH / 2, ir = ct === 'pie' ? 0 : r * 0.56
+    let ang = -Math.PI / 2
+    const pal = [accent, ink, muted, border]
+    items.forEach((d, i) => {
+      const frac = Math.max(0, Number(d.value) || 0) / tot, a2 = ang + frac * Math.PI * 2
+      const large = a2 - ang > Math.PI ? 1 : 0
+      const x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang), x2 = cx + r * Math.cos(a2), y2 = cy + r * Math.sin(a2)
+      const col = pal[i % pal.length]
+      if (ir > 0) {
+        const ix1 = cx + ir * Math.cos(a2), iy1 = cy + ir * Math.sin(a2), ix2 = cx + ir * Math.cos(ang), iy2 = cy + ir * Math.sin(ang)
+        parts.push(`<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L${ix1.toFixed(1)} ${iy1.toFixed(1)} A${ir} ${ir} 0 ${large} 0 ${ix2.toFixed(1)} ${iy2.toFixed(1)} Z" fill="${xml(col)}" opacity="${i === 0 ? 1 : Math.max(0.3, 0.9 - i * 0.18)}"/>`)
+      } else {
+        parts.push(`<path d="M${cx} ${cy} L${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z" fill="${xml(col)}"/>`)
+      }
+      const ly = top + 24 + i * 32, lx = cx + r + 42
+      parts.push(`<rect x="${lx}" y="${ly - 11}" width="12" height="12" rx="3" fill="${xml(col)}" opacity="${i === 0 ? 1 : Math.max(0.3, 0.9 - i * 0.18)}"/><text x="${lx + 20}" y="${ly}" font-family="${xml(font)}, sans-serif" font-size="14" font-weight="600" fill="${xml(ink)}">${xml(d.label)}: ${xml(d.value)}${xml(unit)}</text>`)
+      ang = a2
+    })
+  } else if (ct === 'line') {
+    const pts = items.map((d, i) => [pad + (items.length === 1 ? plotW / 2 : (i / (items.length - 1)) * plotW), top + plotH - (Math.max(0, Number(d.value) || 0) / maxV) * (plotH - 24)])
+    const pathD = pts.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ')
+    parts.push(`<line x1="${pad}" y1="${top + plotH}" x2="${pad + plotW}" y2="${top + plotH}" stroke="${xml(border)}" stroke-width="1"/>`)
+    parts.push(`<path d="${pathD}" fill="none" stroke="${xml(accent)}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`)
+    pts.forEach(([x, y], i) => {
+      parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${xml(accent)}" stroke="${xml(surface)}" stroke-width="2"/>`)
+      parts.push(`<text x="${x.toFixed(1)}" y="${(y - 12).toFixed(1)}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(items[i].value)}${xml(unit)}</text>`)
+      parts.push(`<text x="${x.toFixed(1)}" y="${top + plotH + 22}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" fill="${xml(muted)}">${xml(items[i].label)}</text>`)
+    })
+  } else if (ct === 'hbar') {
+    const rowH = Math.max(24, Math.floor(plotH / items.length)), lblW = Math.min(140, Math.round(plotW * 0.28)), barArea = Math.max(40, plotW - lblW - 56)
+    items.forEach((d, i) => {
+      const bw = Math.max(6, Math.round((Math.max(0, Number(d.value) || 0) / maxV) * barArea)), ry = top + i * rowH + 6, bh = Math.max(14, rowH - 14)
+      parts.push(`<text x="${pad}" y="${ry + bh * 0.72}" font-family="${xml(font)}, sans-serif" font-size="14" font-weight="600" fill="${xml(ink)}">${xml(String(d.label || '').slice(0, 18))}</text>`)
+      parts.push(`<rect x="${pad + lblW}" y="${ry}" width="${bw}" height="${bh}" rx="6" fill="${xml(i === 0 ? accent : ink)}" opacity="${i === 0 ? 1 : 0.72}"/>`)
+      parts.push(`<text x="${pad + lblW + bw + 8}" y="${ry + bh * 0.72}" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(d.value)}${xml(unit)}</text>`)
+    })
+  } else {
+    const gap = Math.max(10, Math.min(28, Math.round(plotW * 0.04))), bw = Math.max(16, Math.floor((plotW - gap * (items.length - 1)) / items.length))
+    const peak = Math.max(...items.map(d => Number(d.value) || 0))
+    parts.push(`<line x1="${pad}" y1="${top + plotH}" x2="${pad + plotW}" y2="${top + plotH}" stroke="${xml(border)}" stroke-width="1"/>`)
+    items.forEach((d, i) => {
+      const v = Math.max(0, Number(d.value) || 0), bh = Math.max(6, Math.round((v / maxV) * (plotH - 26))), bx = pad + i * (bw + gap), by = top + plotH - bh
+      const isHi = v === peak
+      parts.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="${xml(isHi ? accent : ink)}" opacity="${isHi ? 1 : 0.65}"/>`)
+      parts.push(`<text x="${bx + bw / 2}" y="${by - 8}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(d.value)}${xml(unit)}</text>`)
+      parts.push(`<text x="${bx + bw / 2}" y="${top + plotH + 22}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" fill="${xml(muted)}">${xml(String(d.label || '').slice(0, 12))}</text>`)
+    })
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}" viewBox="0 0 ${w} ${hh}">${parts.join('')}</svg>`
+}
 async function gambarAb(ab, skala) {
-  await muatFontDoc({ artboards: [ab] }); await document.fonts.ready; await tungguGambar(ab)
+  const tokens = abTokens(ab)
+  await muatFontDoc({ artboards: [ab], tokens: S.doc?.tokens }); await document.fonts.ready; await tungguGambar(ab)
   const c = document.createElement('canvas'); c.width = Math.round(ab.w * skala); c.height = Math.round(ab.h * skala)
   const g = c.getContext('2d'); g.scale(skala, skala)
-  g.fillStyle = isGrad(ab.bg) ? gradCanvas(g, ab.bg, 0, 0, ab.w, ab.h) : (ab.bg || '#FFFFFF'); g.fillRect(0, 0, ab.w, ab.h)
-  for (const el of ab.elemen) {
-    if (el.sembunyi) continue
-    const w = el.w || 100, hh = tinggi(el)
+  const bg = resolveFillTokens(ab.bg || '#FFFFFF', tokens)
+  g.fillStyle = isGrad(bg) ? gradCanvas(g, bg, 0, 0, ab.w, ab.h) : (bg || '#FFFFFF'); g.fillRect(0, 0, ab.w, ab.h)
+  for (const rawEl of ab.elemen) {
+    if (rawEl.sembunyi) continue
+    const el = resolveElementTokens(rawEl, tokens)
+    const w = el.w || 100, hh = tinggi(el, tokens)
     g.save(); g.globalAlpha = el.opacity ?? 1
     if (el.rotasi) { g.translate(el.x + w / 2, el.y + hh / 2); g.rotate(el.rotasi * Math.PI / 180); g.translate(-(el.x + w / 2), -(el.y + hh / 2)) }
     if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
@@ -1111,8 +1896,8 @@ async function gambarAb(ab, skala) {
       g.shadowColor = 'transparent'
       if (el.garis?.tebal) { g.lineWidth = el.garis.tebal; g.strokeStyle = el.garis.warna || '#000'; bentuk(g, el, el.x + el.garis.tebal / 2, el.y + el.garis.tebal / 2, w - el.garis.tebal, hh - el.garis.tebal); g.stroke() }
     } else if (el.tipe === 'teks') {
-      const L = layoutTeks(el)
-      g.font = fontStr(el); g.fillStyle = el.warna || '#101634'; g.textBaseline = 'middle'
+      const L = layoutTeks(el, tokens)
+      g.font = fontStr(el, tokens); g.fillStyle = el.warna || '#101634'; g.textBaseline = 'middle'
       if ('letterSpacing' in g) g.letterSpacing = (el.spasi || 0) + 'px'
       g.textAlign = el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left'
       const tx = el.rata === 'tengah' ? el.x + w / 2 : el.rata === 'kanan' ? el.x + w : el.x
@@ -1124,6 +1909,10 @@ async function gambarAb(ab, skala) {
       if (el.fill) { g.fillStyle = isGrad(el.fill) ? gradCanvas(g, el.fill, 0, 0, k.vw, k.vh) : el.fill; g.fill(p2, el.aturan === 'evenodd' ? 'evenodd' : 'nonzero') }
       g.shadowColor = 'transparent'
       if (el.garis?.tebal) { g.lineWidth = el.garis.tebal / Math.min(k.sx, k.sy); g.strokeStyle = el.garis.warna || '#101634'; g.lineCap = CAP[el.ujung] || 'round'; g.lineJoin = el.ujung === 'datar' ? 'miter' : 'round'; g.stroke(p2) }
+    } else if (el.tipe === 'chart') {
+      const im = new Image()
+      im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(chartSvgString(el, tokens))
+      try { await im.decode(); g.drawImage(im, el.x, el.y, w, hh) } catch {}
     } else if (el.tipe === 'gambar') {
       const gm = gambar(el.src)
       if (gm) {
@@ -1142,18 +1931,22 @@ const xml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const svgN = v => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const svgW = (c, cad = 'none') => /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,20})$/i.test(String(c || '').trim()) ? String(c).trim() : cad
 async function svgAb(ab) {
+  const tokens = abTokens(ab)
   await tungguGambar(ab)
   const defs = [], body = []
   const isi = (f, id) => {
-    if (!isGrad(f)) return svgW(f)
-    const a = (f.sudut ?? 135) * Math.PI / 180, dx = Math.sin(a) / 2, dy = -Math.cos(a) / 2
-    defs.push(`<linearGradient id="${id}" x1="${svgN(0.5 - dx)}" y1="${svgN(0.5 - dy)}" x2="${svgN(0.5 + dx)}" y2="${svgN(0.5 + dy)}">${f.warna.map((c, i) => `<stop offset="${f.warna.length === 1 ? 0 : i / (f.warna.length - 1)}" stop-color="${svgW(c, '#000')}"/>`).join('')}</linearGradient>`)
+    const rf = resolveFillTokens(f, tokens)
+    if (!isGrad(rf)) return svgW(rf)
+    const a = (rf.sudut ?? 135) * Math.PI / 180, dx = Math.sin(a) / 2, dy = -Math.cos(a) / 2
+    defs.push(`<linearGradient id="${id}" x1="${svgN(0.5 - dx)}" y1="${svgN(0.5 - dy)}" x2="${svgN(0.5 + dx)}" y2="${svgN(0.5 + dy)}">${rf.warna.map((c, i) => `<stop offset="${rf.warna.length === 1 ? 0 : i / (rf.warna.length - 1)}" stop-color="${svgW(c, '#000')}"/>`).join('')}</linearGradient>`)
     return `url(#${id})`
   }
   body.push(`<rect width="${svgN(ab.w)}" height="${svgN(ab.h)}" fill="${isi(ab.bg || '#FFFFFF', 'gbg')}"/>`)
-  ab.elemen.forEach((el, n) => {
-    if (el.sembunyi) return
-    const w = svgN(el.w || 100), hh = svgN(tinggi(el)), X = svgN(el.x), Y = svgN(el.y), R = svgN(el.radius)
+  ab.elemen.forEach((rawEl, n) => {
+    if (rawEl.sembunyi) return
+    const el = resolveElementTokens(rawEl, tokens)
+    const w = svgN(el.w || 100), hh = svgN(tinggi(el, tokens)), X = svgN(el.x), Y = svgN(el.y), R = svgN(el.radius)
+    if (el.tipe === 'chart') { body.push(`<g transform="translate(${X} ${Y})">${chartSvgString(el, tokens)}</g>`); return }
     const tr = el.rotasi ? ` transform="rotate(${svgN(el.rotasi)} ${X + w / 2} ${Y + hh / 2})"` : ''
     const op = el.opacity != null && el.opacity !== 1 ? ` opacity="${svgN(el.opacity)}"` : ''
     const gs = el.garis?.tebal ? ` stroke="${svgW(el.garis.warna, '#000')}" stroke-width="${svgN(el.garis.tebal)}"` : ''
@@ -1554,6 +2347,7 @@ function sisipDataViz(jenis) {
 // Live Visual QA score & diagnostics right inside the canvas toolbar
 function hitungQaCepat(doc) {
   if (!doc?.artboards?.length) return { skor: 0, masalah: ['No artboards.'], saran: [], metrik: [] }
+  doc = resolveDocTokens(doc)
   const masalah = [], saran = [], metrik = [], br = doc.brand && S.brands?.map?.[doc.brand]
   const potong = (a, b) => !(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1])
   for (const ab of doc.artboards) {
@@ -1620,6 +2414,7 @@ function buatZipStore(files) {
   return new Blob([...locals, ...centrals, eocd], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
 }
 function buatPptxBrowser(doc) {
+  doc = resolveDocTokens(doc)
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   const hx = c => { let s = String(c || '').replace(/^#/, ''); if (s.length === 3) s = [...s].map(x => x + x).join(''); return /^[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : null }
   const fl = f => !f ? '<a:noFill/>' : isGrad(f) ? `<a:gradFill><a:gsLst>${f.warna.map((c, i) => `<a:gs pos="${f.warna.length === 1 ? 0 : Math.round(i / (f.warna.length - 1) * 100000)}"><a:srgbClr val="${hx(c) || '101634'}"/></a:gs>`).join('')}</a:gsLst><a:lin ang="${Math.round(((((f.sudut ?? 135) - 90) % 360) + 360) % 360 * 60000)}" scaled="1"/></a:gradFill>` : (hx(f) ? `<a:solidFill><a:srgbClr val="${hx(f)}"/></a:solidFill>` : '<a:noFill/>')
@@ -1661,6 +2456,8 @@ function buatPptxBrowser(doc) {
   return buatZipStore(files)
 }
 function eksporKodeBrowser(ab, mode = 'html') {
+  const tok = abTokens(ab)
+  ab = { ...ab, bg: resolveFillTokens(ab.bg || '#FFFFFF', tok), elemen: (ab.elemen || []).map(e => resolveElementTokens(e, tok)) }
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   const els = (ab.elemen || []).filter(e => !e.sembunyi), byId = new Map(els.map(e => [e.id, e])), kids = new Map(), roots = []
   for (const e of els) { if (e.induk && byId.has(e.induk)) { if (!kids.has(e.induk)) kids.set(e.induk, []); kids.get(e.induk).push(e) } else roots.push(e) }
@@ -1670,6 +2467,7 @@ function eksporKodeBrowser(ab, mode = 'html') {
     const st = [auto ? '' : `position:absolute;left:${px}px;top:${py}px`, el.tipe !== 'teks' ? `width:${w}px;height:${hh}px` : `width:${w}px`, el.fill ? `background:${fillCss(el.fill)}` : '', el.radius ? `border-radius:${el.radius}px` : '', el.tipe === 'elips' ? 'border-radius:9999px' : '', el.garis?.tebal ? `border:${el.garis.tebal}px solid ${el.garis.warna || '#101634'}` : '', el.tata ? `display:flex;flex-direction:${el.tata.arah === 'baris' ? 'row' : 'column'};gap:${el.tata.jarak || 0}px;padding:${padding4(el.tata.padding).map(v => v + 'px').join(' ')}` : '', el.tipe === 'teks' ? `margin:0;font:${el.tebal || 400} ${el.ukuran || 32}px/${el.lh || 1.2} "${el.font || 'Plus Jakarta Sans'}",sans-serif;color:${el.warna || '#101634'};white-space:pre-wrap` : ''].filter(Boolean).join(';')
     if (el.tipe === 'teks') return `${pad}<p style="${st}">${esc(el.teks || '')}</p>`
     if (el.tipe === 'path') { const vb = el.vb || [w, hh]; return `${pad}<svg style="${st}" viewBox="0 0 ${vb[0]} ${vb[1]}"><path d="${esc(el.d || '')}" fill="${esc(typeof el.fill === 'string' ? el.fill : 'none')}"${el.garis?.tebal ? ` stroke="${esc(el.garis.warna || '#101634')}" stroke-width="${el.garis.tebal}"` : ''} /></svg>` }
+    if (el.tipe === 'chart') return `${pad}<div style="${st};overflow:hidden">${chartSvgString(el, tok)}</div>`
     if (el.tipe === 'grup') { const ch = (kids.get(el.id) || []).map(c => renderEl(c, el, pad + '  ')).join('\n'); return `${pad}<div style="${st}">\n${ch}\n${pad}</div>` }
     return `${pad}<div style="${st}"></div>`
   }
@@ -2176,8 +2974,9 @@ function FloatingPromptBar() {
 }
 /* =============== 8. KOMPONEN TAMPILAN =============== */
 const kelasEl = el => [S.sorot.has(el.id) ? 'kv-sorot' : '', S.muncul.has(el.id) ? 'kv-muncul' : ''].filter(Boolean).join(' ') || undefined
-function ElView({ el }) {
-  const w = el.w || 100, hh = tinggi(el)
+function ElView({ el: rawEl, tokens }) {
+  const el = resolveElementTokens(rawEl, tokens)
+  const w = el.w || 100, hh = tinggi(el, tokens)
   const st = { position: 'absolute', left: el.x, top: el.y, width: w, height: hh, opacity: el.opacity ?? 1, transform: el.rotasi ? `rotate(${el.rotasi}deg)` : undefined, display: el.sembunyi ? 'none' : undefined, boxSizing: 'border-box' }
   if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
     Object.assign(st, { background: fillCss(el.fill), borderRadius: el.tipe === 'elips' ? '50%' : (el.radius || 0), border: el.garis?.tebal ? `${el.garis.tebal}px solid ${el.garis.warna || '#000'}` : undefined, boxShadow: el.bayangan ? '0 18px 48px rgba(16,22,52,.28)' : undefined })
@@ -2185,8 +2984,8 @@ function ElView({ el }) {
   }
   if (el.tipe === 'teks') {
     if (S.edit === el.id) return null
-    const L = layoutTeks(el)
-    Object.assign(st, { font: fontStr(el), color: el.warna || '#101634', letterSpacing: (el.spasi || 0) + 'px', textAlign: el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left' })
+    const L = layoutTeks(el, tokens)
+    Object.assign(st, { font: fontStr(el, tokens), color: el.warna || '#101634', letterSpacing: (el.spasi || 0) + 'px', textAlign: el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left' })
     return h('div', { 'data-id': el.id, className: kelasEl(el), style: st }, L.lines.map((ln, i) => h('div', { key: i, style: { height: L.lh, lineHeight: L.lh + 'px', whiteSpace: 'pre' } }, ln || '\u200b')))
   }
   if (el.tipe === 'path') {
@@ -2196,6 +2995,9 @@ function ElView({ el }) {
         isGrad(el.fill) ? h('defs', null, h('linearGradient', { id: gid, ...gradSvg(el.fill) }, el.fill.warna.map((c, i) => h('stop', { key: i, offset: el.fill.warna.length === 1 ? 0 : i / (el.fill.warna.length - 1), stopColor: c })))) : null,
         h('path', { d: String(el.d || ''), fill: isGrad(el.fill) ? `url(#${gid})` : (el.fill || 'none'), fillRule: el.aturan === 'evenodd' ? 'evenodd' : 'nonzero', stroke: sw ? (el.garis.warna || '#101634') : 'none', strokeWidth: sw, strokeLinecap: CAP[el.ujung] || 'round', strokeLinejoin: el.ujung === 'datar' ? 'miter' : 'round' })))
   }
+  if (el.tipe === 'chart') {
+    return h('div', { 'data-id': el.id, className: kelasEl(el), style: { ...st, overflow: 'hidden', borderRadius: el.radius || 0 }, dangerouslySetInnerHTML: { __html: chartSvgString(el, tokens) } })
+  }
   if (el.tipe === 'gambar') {
     const gm = gambar(el.src)
     Object.assign(st, { borderRadius: el.radius || 0, overflow: 'hidden', background: gm ? `center/${el.fit === 'contain' ? 'contain' : 'cover'} no-repeat url("${gm.url}")` : 'repeating-conic-gradient(#e9ebf2 0 25%, #f7f8fb 0 50%) 0 0/24px 24px' })
@@ -2204,8 +3006,10 @@ function ElView({ el }) {
   return null
 }
 function AbIsi({ ab }) {
+  const tokens = abTokens(ab)
+  const bg = resolveFillTokens(ab.bg || '#FFFFFF', tokens)
   const els = S.botPlan ? tampilBertahap(ab, S.botPlan.lama.artboards.find(a => a.id === ab.id) || null, S.botPlan.belum) : ab.elemen
-  return h('div', { style: { position: 'absolute', inset: 0, background: fillCss(ab.bg || '#FFFFFF'), overflow: 'hidden' } }, els.map(el => h(ElView, { key: el.id, el })))
+  return h('div', { style: { position: 'absolute', inset: 0, background: fillCss(bg), overflow: 'hidden' } }, els.map(el => h(ElView, { key: el.id, el, tokens })))
 }
 function Thumb({ ab, lebar }) {
   const s = lebar / ab.w
@@ -2218,12 +3022,22 @@ function Seleksi() {
   const items = terpilih().filter(f => !terkunci(f.ab, f.el)); if (!items.length) return null
   const bisaUkur = items.length === 1 && !denganTurunan(items).some(f => terkunci(f.ab, f.el))
   const z = S.zoom
-  return h(Fragment, null, items.map(({ ab, el }) => {
-    const w = el.w || 100, hh = tinggi(el), X = ab.x + el.x, Y = ab.y + el.y
-    return h('div', { key: el.id, className: 'kv-sel', style: { left: X, top: Y, width: w, height: hh, borderWidth: 2 / z, transform: el.rotasi ? `rotate(${el.rotasi}deg)` : undefined } },
-      bisaUkur ? HANDLE.filter(k => el.tipe !== 'teks' || k === 'e' || k === 'w').map(k => h('div', { key: k, 'data-h': k, className: 'kv-h kv-h-' + k, style: { width: 10 / z, height: 10 / z, margin: -5 / z, borderWidth: 1.5 / z } })) : null,
-      items.length === 1 ? h('div', { className: 'kv-dim', style: { fontSize: 11 / z, top: hh + 6 / z, padding: `${2 / z}px ${6 / z}px`, borderRadius: 6 / z } }, `${Math.round(w)} × ${Math.round(hh)}`) : null)
-  }))
+  let x0 = Infinity, y0 = Infinity
+  for (const { ab, el } of items) { x0 = Math.min(x0, ab.x + (el.x || 0)); y0 = Math.min(y0, ab.y + (el.y || 0)) }
+  return h(Fragment, null,
+    items.map(({ ab, el }) => {
+      const w = el.w || 100, hh = tinggi(el), X = ab.x + el.x, Y = ab.y + el.y
+      return h('div', { key: el.id, className: 'kv-sel', style: { left: X, top: Y, width: w, height: hh, borderWidth: 2 / z, transform: el.rotasi ? `rotate(${el.rotasi}deg)` : undefined } },
+        bisaUkur ? HANDLE.filter(k => el.tipe !== 'teks' || k === 'e' || k === 'w').map(k => h('div', { key: k, 'data-h': k, className: 'kv-h kv-h-' + k, style: { width: 10 / z, height: 10 / z, margin: -5 / z, borderWidth: 1.5 / z } })) : null,
+        items.length === 1 ? h('div', { className: 'kv-dim', style: { fontSize: 11 / z, top: hh + 6 / z, padding: `${2 / z}px ${6 / z}px`, borderRadius: 6 / z } }, `${Math.round(w)} × ${Math.round(hh)}`) : null)
+    }),
+    !S.edit && !S.marquee && !S.guides.length ? h('button', {
+      type: 'button', className: 'kv-aipill', 'data-testid': 'canvas-ai-pill',
+      title: 'Edit pilihan ini dengan AI (Ctrl/Cmd+K)',
+      style: { left: x0, top: y0 - 8 / z, transform: `translateY(-100%) scale(${1 / z})`, transformOrigin: 'left bottom' },
+      onPointerDown: e => e.stopPropagation(),
+      onClick: e => { e.stopPropagation(); picuCmdK() }
+    }, h('span', { className: 'kv-aipill-star' }, '✦'), 'Edit AI', h('kbd', null, '⌘K')) : null)
 }
 function halamanQuickEdit(ab) {
   return !!ab?.elemen.some(e => e.kunci && e.tipe === 'gambar' && e.nama === 'PDF background')
@@ -2288,18 +3102,41 @@ function TeksEditor() {
   })
 }
 
+function hitungMeasure(sel, hoverAb, hoverEl) {
+  const ab = sel.ab, t = abTokens(ab)
+  const a = { x0: ab.x + (sel.el.x || 0), y0: ab.y + (sel.el.y || 0), x1: ab.x + (sel.el.x || 0) + (sel.el.w || 100), y1: ab.y + (sel.el.y || 0) + tinggi(sel.el, t) }
+  const b = hoverEl
+    ? { x0: hoverAb.x + (hoverEl.x || 0), y0: hoverAb.y + (hoverEl.y || 0), x1: hoverAb.x + (hoverEl.x || 0) + (hoverEl.w || 100), y1: hoverAb.y + (hoverEl.y || 0) + tinggi(hoverEl, abTokens(hoverAb)) }
+    : { x0: ab.x, y0: ab.y, x1: ab.x + ab.w, y1: ab.y + ab.h }
+  const lines = []
+  const cx = (Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2 || (a.x0 + a.x1) / 2
+  const cy = (Math.max(a.y0, b.y0) + Math.min(a.y1, b.y1)) / 2 || (a.y0 + a.y1) / 2
+  if (!hoverEl) {
+    if (a.x0 > b.x0) lines.push({ x1: b.x0, y1: (a.y0 + a.y1) / 2, x2: a.x0, y2: (a.y0 + a.y1) / 2, d: Math.round(a.x0 - b.x0) })
+    if (b.x1 > a.x1) lines.push({ x1: a.x1, y1: (a.y0 + a.y1) / 2, x2: b.x1, y2: (a.y0 + a.y1) / 2, d: Math.round(b.x1 - a.x1) })
+    if (a.y0 > b.y0) lines.push({ x1: (a.x0 + a.x1) / 2, y1: b.y0, x2: (a.x0 + a.x1) / 2, y2: a.y0, d: Math.round(a.y0 - b.y0) })
+    if (b.y1 > a.y1) lines.push({ x1: (a.x0 + a.x1) / 2, y1: a.y1, x2: (a.x0 + a.x1) / 2, y2: b.y1, d: Math.round(b.y1 - a.y1) })
+  } else {
+    if (a.x1 < b.x0) lines.push({ x1: a.x1, y1: cy, x2: b.x0, y2: cy, d: Math.round(b.x0 - a.x1) })
+    else if (b.x1 < a.x0) lines.push({ x1: b.x1, y1: cy, x2: a.x0, y2: cy, d: Math.round(a.x0 - b.x1) })
+    if (a.y1 < b.y0) lines.push({ x1: cx, y1: a.y1, x2: cx, y2: b.y0, d: Math.round(b.y0 - a.y1) })
+    else if (b.y1 < a.y0) lines.push({ x1: cx, y1: b.y1, x2: cx, y2: a.y0, d: Math.round(a.y0 - b.y1) })
+  }
+  return lines.filter(l => l.d > 0)
+}
 function Kanvas() {
-  const ref = useRef(null)
+  const ref = useRef(null), worldRef = useRef(null)
   useEffect(() => {
-    const v = ref.current; VIEW.el = v
+    const v = ref.current; VIEW.el = v; WORLD.el = worldRef.current
+    v?.style.setProperty('--kv-z', String(S.zoom))
     const roda = e => {
       e.preventDefault()
       const r = v.getBoundingClientRect()
       if (e.ctrlKey || e.metaKey) zoomDi(Math.exp(-e.deltaY * 0.0022), e.clientX - r.left, e.clientY - r.top)
-      else { S.pan = { x: S.pan.x - e.deltaX, y: S.pan.y - e.deltaY }; emit() }
+      else { S.pan = { x: S.pan.x - e.deltaX, y: S.pan.y - e.deltaY }; terapkanViewport() }
     }
     v.addEventListener('wheel', roda, { passive: false })
-    return () => v.removeEventListener('wheel', roda)
+    return () => { v.removeEventListener('wheel', roda); if (WORLD.el === worldRef.current) WORLD.el = null }
   }, [])
 
   const keDunia = e => { const r = ref.current.getBoundingClientRect(); return { x: (e.clientX - r.left - S.pan.x) / S.zoom, y: (e.clientY - r.top - S.pan.y) / S.zoom } }
@@ -2347,8 +3184,11 @@ function Kanvas() {
       const { el } = f; snap(); ses.tipe = 'ukur'; ses.h = hnd; ses.awal = { x: el.x, y: el.y, w: el.w || 100, h: tinggi(el) }
     } else if (idLabel) {
       const ab = abById(idLabel); snap(); S.ab = ab.id; S.sel = []; S.propAb = true; ses.tipe = 'abgeser'; ses.ab = ab; ses.awal = { x: ab.x, y: ab.y }
-    } else if (['kotak', 'elips'].includes(S.tool) && abDi(p)) {
-      const ab = abDi(p); const el = { id: uid(), tipe: S.tool, x: Math.round(p.x - ab.x), y: Math.round(p.y - ab.y), w: 1, h: 1, fill: S.tool === 'kotak' ? { warna: ['#FF4D3D', '#FFA23C'], sudut: 135 } : '#7B61FF', radius: S.tool === 'kotak' ? 24 : 0 }
+    } else if (['kotak', 'elips', 'frame'].includes(S.tool) && abDi(p)) {
+      const ab = abDi(p), isFrame = S.tool === 'frame', hasTok = !!S.doc?.tokens
+      const el = isFrame
+        ? { id: uid('g'), tipe: 'grup', nama: 'Frame', x: Math.round(p.x - ab.x), y: Math.round(p.y - ab.y), w: 1, h: 1, fill: hasTok ? '$color.surface' : '#F4F5F8', radius: hasTok ? '$radius.md' : 14 }
+        : { id: uid(), tipe: S.tool, x: Math.round(p.x - ab.x), y: Math.round(p.y - ab.y), w: 1, h: 1, fill: S.tool === 'kotak' ? (hasTok ? '$color.accent' : { warna: ['#FF4D3D', '#FFA23C'], sudut: 135 }) : '#7B61FF', radius: S.tool === 'kotak' ? (hasTok ? '$radius.md' : 24) : 0 }
       snap(); ab.elemen.push(el); S.sel = [el.id]; S.ab = ab.id; ses.tipe = 'buat'; ses.el = el; ses.ab = ab
     } else if (S.tool === 'teks' && abDi(p)) {
       e.preventDefault()   // jangan biarkan kanvas mengambil fokus dari kotak ketik
@@ -2383,13 +3223,35 @@ function Kanvas() {
       S.ab = f.ab.id
       if (!bolehUbah(denganTurunan())) { emit(); return }
       snap(); ses.tipe = 'geser'; ses.awal = Object.fromEntries(denganTurunan().map(({ el }) => [el.id, { x: el.x, y: el.y }])); ses.pindah = false
+    } else if (S.tool === 'pilih' && e.pointerType !== 'touch') {
+      const abHit = abDi(p)
+      if (abHit) { S.ab = abHit.id; S.propAb = true } else { S.propAb = false }
+      if (!e.shiftKey) S.sel = []
+      ses.tipe = 'marquee'; ses.baseSel = e.shiftKey ? [...S.sel] : []; ses.moved = false
     } else if (abDi(p)) { S.ab = abDi(p).id; S.sel = []; S.propAb = true; ses.tipe = 'pan'; ses.pan0 = { ...S.pan }; ses.klik = true }
     else { S.sel = []; S.propAb = false; ses.tipe = 'pan'; ses.pan0 = { ...S.pan } }
     emit(); tulisAktif()
 
     const gerak = ev => {
       const dx = (ev.clientX - ses.sx) / S.zoom, dy = (ev.clientY - ses.sy) / S.zoom
-      if (ses.tipe === 'pan') { S.pan = { x: ses.pan0.x + ev.clientX - ses.sx, y: ses.pan0.y + ev.clientY - ses.sy } }
+      if (ses.tipe === 'pan') { S.pan = { x: ses.pan0.x + ev.clientX - ses.sx, y: ses.pan0.y + ev.clientY - ses.sy }; terapkanViewport(); return }
+      if (ses.tipe === 'marquee') {
+        if (Math.hypot(ev.clientX - ses.sx, ev.clientY - ses.sy) < 4) return
+        ses.moved = true
+        const q = keDunia(ev), mx0 = Math.min(ses.p.x, q.x), my0 = Math.min(ses.p.y, q.y), mx1 = Math.max(ses.p.x, q.x), my1 = Math.max(ses.p.y, q.y)
+        S.marquee = { x: mx0, y: my0, w: mx1 - mx0, h: my1 - my0 }
+        const hit = new Set(ses.baseSel)
+        for (const ab of S.doc?.artboards || []) {
+          if (ab.x + ab.w < mx0 || ab.x > mx1 || ab.y + ab.h < my0 || ab.y > my1) continue
+          const t = abTokens(ab)
+          for (const el of ab.elemen) {
+            if (el.sembunyi || terkunci(ab, el) || el.induk) continue
+            const ex0 = ab.x + (el.x || 0), ey0 = ab.y + (el.y || 0), ex1 = ex0 + (el.w || 100), ey1 = ey0 + tinggi(el, t)
+            if (ex1 >= mx0 && ex0 <= mx1 && ey1 >= my0 && ey0 <= my1) { hit.add(el.id); S.ab = ab.id }
+          }
+        }
+        S.sel = [...hit]; if (S.sel.length) S.propAb = false; emit(); return
+      }
       else if (ses.tipe === 'pena') {
         // tarik = buat pegangan lengkung simetris
         const q = keDunia(ev), x = q.x - ses.ab.x, y = q.y - ses.ab.y, t = ses.tt
@@ -2413,10 +3275,33 @@ function Kanvas() {
         ses.pindah = true; S.guides = []
         const items = terpilih(), satu = items.length === 1 ? items[0] : null
         for (const [id, a] of Object.entries(ses.awal)) { const f = cariEl(id); if (f) { f.el.x = Math.round(a.x + dx); f.el.y = Math.round(a.y + dy) } }
-        if (satu && !ev.altKey) {   // snap ke tepi & tengah artboard (keturunan grup ikut bergeser)
-          const { ab, el } = satu, t = 8 / S.zoom, w = el.w || 100, hh = tinggi(el), x0 = el.x, y0 = el.y
-          for (const [pos, tgt] of [[el.x, 0], [el.x + w / 2, ab.w / 2], [el.x + w, ab.w]]) if (Math.abs(pos - tgt) < t) { el.x += tgt - pos; S.guides.push({ x: ab.x + tgt, ab }); break }
-          for (const [pos, tgt] of [[el.y, 0], [el.y + hh / 2, ab.h / 2], [el.y + hh, ab.h]]) if (Math.abs(pos - tgt) < t) { el.y += tgt - pos; S.guides.push({ y: ab.y + tgt, ab }); break }
+        if (satu && !ev.altKey) {   // smart snap ke tepi & tengah artboard + sibling elements
+          const { ab, el } = satu, tok = abTokens(ab), tol = 7 / S.zoom, w = el.w || 100, hh = tinggi(el, tok), x0 = el.x, y0 = el.y
+          const skip = new Set([el.id, ...(isGrup(el) ? keturunan(ab, el.id).map(d => d.id) : [])])
+          const xTgts = [[0, 0, ab.h], [ab.w / 2, 0, ab.h], [ab.w, 0, ab.h]]
+          const yTgts = [[0, 0, ab.w], [ab.h / 2, 0, ab.w], [ab.h, 0, ab.w]]
+          for (const sib of ab.elemen) {
+            if (sib.sembunyi || skip.has(sib.id) || (sib.induk || null) !== (el.induk || null)) continue
+            const sw = sib.w || 100, sh = tinggi(sib, tok)
+            xTgts.push([sib.x, sib.y, sib.y + sh], [sib.x + sw / 2, sib.y, sib.y + sh], [sib.x + sw, sib.y, sib.y + sh])
+            yTgts.push([sib.y, sib.x, sib.x + sw], [sib.y + sh / 2, sib.x, sib.x + sw], [sib.y + sh, sib.x, sib.x + sw])
+          }
+          let bestX = null
+          for (const [tgt, s0, s1] of xTgts) {
+            for (const pos of [el.x, el.x + w / 2, el.x + w]) {
+              const dist = Math.abs(pos - tgt)
+              if (dist < tol && (!bestX || dist < bestX.dist)) bestX = { dist, delta: tgt - pos, x: ab.x + tgt, y0: ab.y + Math.min(el.y, s0), y1: ab.y + Math.max(el.y + hh, s1) }
+            }
+          }
+          if (bestX) { el.x = Math.round(el.x + bestX.delta); S.guides.push({ x: bestX.x, y0: bestX.y0, y1: bestX.y1, ab }) }
+          let bestY = null
+          for (const [tgt, s0, s1] of yTgts) {
+            for (const pos of [el.y, el.y + hh / 2, el.y + hh]) {
+              const dist = Math.abs(pos - tgt)
+              if (dist < tol && (!bestY || dist < bestY.dist)) bestY = { dist, delta: tgt - pos, y: ab.y + tgt, x0: ab.x + Math.min(el.x, s0), x1: ab.x + Math.max(el.x + w, s1) }
+            }
+          }
+          if (bestY) { el.y = Math.round(el.y + bestY.delta); S.guides.push({ y: bestY.y, x0: bestY.x0, x1: bestY.x1, ab }) }
           if (isGrup(el) && (el.x !== x0 || el.y !== y0)) for (const d of keturunan(ab, el.id)) { d.x += el.x - x0; d.y += el.y - y0 }
         }
       } else if (ses.tipe === 'ukur' || ses.tipe === 'buat') {
@@ -2435,11 +3320,12 @@ function Kanvas() {
     }
     const lepas = () => {
       removeEventListener('pointermove', gerak); removeEventListener('pointerup', lepas)
-      S.guides = []
+      S.guides = []; S.marquee = null
       if (ses.tipe === 'buat') { const { el } = cariEl(S.sel[0]) || {}; if (el && el.w < 6 && el.h < 6) { el.w = 320; el.h = S.tool === 'elips' ? 320 : 220 }; S.tool = 'pilih'; tandaiUbah() }
       else if (ses.tipe === 'ukur' || ses.tipe === 'abgeser' || ses.tipe === 'titik' || (ses.tipe === 'geser' && ses.pindah)) tandaiUbah()
-      else if (ses.tipe === 'pena') emit()
-      else if (ses.tipe === 'geser') S.undo.pop()   // klik tanpa geser: buang snapshot
+      else if (ses.tipe === 'pena' || ses.tipe === 'marquee') emit()
+      else if (ses.tipe === 'geser') S.undo.pop()
+      else if (ses.tipe === 'pan') terapkanViewport({ flush: true })
       else emit()
       tulisAktif()
     }
@@ -2455,15 +3341,40 @@ function Kanvas() {
     else if (e.target.closest?.('[data-ablabel]')) fitAb(abById(e.target.closest('[data-ablabel]').dataset.ablabel))
   }
   const z = S.zoom
-  const geserPena = e => { if (!S.pena || e.buttons) return; const ab = abById(S.pena.abId); if (!ab) return; const q = keDunia(e); S.pena.mouse = { x: q.x - ab.x, y: q.y - ab.y }; emit() }
-  return h('div', { ref, className: 'kv-view kv-tool-' + S.tool, tabIndex: 0, onPointerDown: mulai, onDoubleClick: dobel, onPointerMove: geserPena },
-    h('div', { className: 'kv-world', style: { transform: `translate(${S.pan.x}px, ${S.pan.y}px) scale(${z})` } },
-      (S.doc?.artboards || []).map(ab => h('div', { key: ab.id, className: 'kv-ab' + (ab.id === S.ab ? ' aktif' : ''), style: { left: ab.x, top: ab.y, width: ab.w, height: ab.h } },
-        h('div', { 'data-ablabel': ab.id, className: 'kv-ablabel', style: { fontSize: 12 / z, top: -22 / z, height: 20 / z, lineHeight: 20 / z + 'px' } }, `${ab.nama}  ·  ${ab.w}×${ab.h}`),
-        h(AbIsi, { ab }))),
+  const onHoverMove = e => {
+    if (S.pena && !e.buttons) { const ab = abById(S.pena.abId); if (!ab) return; const q = keDunia(e); S.pena.mouse = { x: q.x - ab.x, y: q.y - ab.y }; emit(); return }
+    if (e.altKey && S.sel.length === 1 && !e.buttons) {
+      const sel = cariEl(S.sel[0]); if (!sel) return
+      const id = e.target.closest?.('[data-id]')?.dataset.id
+      const hov = id && id !== sel.el.id ? cariEl(id) : null
+      const lines = hitungMeasure(sel, hov?.ab || sel.ab, hov?.el || null)
+      S.measure = lines.length ? lines : null; emit()
+    } else if (S.measure) { S.measure = null; emit() }
+  }
+  return h('div', { ref, className: 'kv-view kv-tool-' + S.tool, tabIndex: 0, onPointerDown: mulai, onDoubleClick: dobel, onPointerMove: onHoverMove },
+    h('div', { ref: worldRef, className: 'kv-world', style: { transform: `translate(${S.pan.x}px, ${S.pan.y}px) scale(${z})` } },
+      (S.doc?.artboards || []).map(ab => {
+        const vis = artboardTerlihat(ab)
+        const bgCulled = fillCss(resolveFillTokens(ab.bg || '#FFFFFF', abTokens(ab)))
+        const role = ab.meta?.role === 'before' ? 'before' : (ab.meta?.role === 'after' ? 'after' : '')
+        const lblText = role === 'before'
+          ? `BEFORE  ·  ${ab.nama}  ·  ${ab.w}×${ab.h}`
+          : role === 'after'
+            ? `✦ AFTER  ·  ${ab.nama}  ·  ${ab.w}×${ab.h}`
+            : `${ab.nama}  ·  ${ab.w}×${ab.h}`
+        return h('div', { key: ab.id, className: 'kv-ab' + (ab.id === S.ab ? ' aktif' : '') + (role ? ' kv-role-' + role : ''), style: { left: ab.x, top: ab.y, width: ab.w, height: ab.h } },
+          h('div', { 'data-ablabel': ab.id, className: 'kv-ablabel' + (role ? ' kv-ab-' + role : ''), style: { fontSize: 12 / z, top: -22 / z, height: 20 / z, lineHeight: 20 / z + 'px' } }, lblText),
+          vis ? h(AbIsi, { ab }) : h('div', { className: 'kv-ab-cull', style: { background: bgCulled } }))
+      }),
+      S.marquee ? h('div', { className: 'kv-marquee', style: { left: S.marquee.x, top: S.marquee.y, width: S.marquee.w, height: S.marquee.h, borderWidth: 1.5 / z } }) : null,
       S.patchArea && S.patchArea.ab === S.ab && S.patchArea.w > 3 ? h('div', { className: 'kv-patcharea', style: { left: abAktif().x + S.patchArea.x, top: abAktif().y + S.patchArea.y, width: S.patchArea.w, height: S.patchArea.h, borderWidth: 1 / z } }) : null,
       h(AgentKerja), S.editTitik ? null : h(Seleksi), h(TeksEditor), h(PenaOverlay), h(EditTitik), h(KomentarPin),
-      S.guides.map((g, i) => h('div', { key: i, className: 'kv-guide', style: g.x != null ? { left: g.x, top: g.ab.y, width: 1 / z, height: g.ab.h } : { top: g.y, left: g.ab.x, height: 1 / z, width: g.ab.w } }))))
+      (S.measure || []).map((m, i) => {
+        const horiz = m.y1 === m.y2
+        return h('div', { key: 'm' + i, className: 'kv-measure', style: horiz ? { left: m.x1, top: m.y1, width: Math.max(1, m.x2 - m.x1), height: 1 / z } : { left: m.x1, top: m.y1, width: 1 / z, height: Math.max(1, m.y2 - m.y1) } },
+          h('span', { className: 'kv-measure-lbl', style: { fontSize: 10.5 / z, padding: `${1.5 / z}px ${5 / z}px`, borderRadius: 4 / z } }, m.d + 'px'))
+      }),
+      S.guides.map((g, i) => h('div', { key: i, className: 'kv-guide', style: g.x != null ? { left: g.x, top: g.y0 ?? g.ab.y, width: 1 / z, height: (g.y1 ?? (g.ab.y + g.ab.h)) - (g.y0 ?? g.ab.y) } : { top: g.y, left: g.x0 ?? g.ab.x, height: 1 / z, width: (g.x1 ?? (g.ab.x + g.ab.w)) - (g.x0 ?? g.ab.x) } }))))
 }
 const SPASI = { on: false }
 
@@ -2606,14 +3517,14 @@ function hapusTitikSel() {
 }
 
 /* ---------- panel kiri: artboard & layer ---------- */
-const NAMA_TIPE = { teks: 'Text', kotak: 'Rectangle', elips: 'Ellipse', gambar: 'Image', path: 'Vector', grup: 'Group' }
+const NAMA_TIPE = { teks: 'Text', kotak: 'Rectangle', elips: 'Ellipse', gambar: 'Image', path: 'Vector', grup: 'Frame / Group', chart: 'Chart' }
 function PanelKiri() {
   const ab = abAktif()
   if (!ab) return null
   return h('aside', { className: 'kv-left kv-float' },
     h('div', { className: 'kv-sectitle' }, `Layers · ${ab.nama}`, h('button', { className: 'kv-x', title: 'Close', onClick: () => { S.panelKiri = false; emit() } }, '✕')),
     h('div', { className: 'kv-layers' }, urutanLayer(ab).map(({ el, dalam }) => h('div', { key: el.id, className: 'kv-layer' + (S.sel.includes(el.id) ? ' aktif' : ''), style: { paddingLeft: 6 + dalam * 14 }, onClick: e => { if (terkunci(ab, el)) return; S.sel = e.shiftKey ? [...new Set([...S.sel, el.id])] : [el.id]; emit(); tulisAktif() } },
-      h('i', { className: 'kv-lic kv-lic-' + el.tipe, style: el.tipe !== 'teks' && el.tipe !== 'gambar' && el.tipe !== 'grup' ? { background: fillCss(el.fill) } : null }, el.tipe === 'teks' ? 'T' : el.tipe === 'gambar' ? '▣' : el.tipe === 'grup' ? (el.komponen ? '◆' : el.salinan ? '◇' : el.tata ? (el.tata.arah === 'baris' ? '⇉' : '⇊') : '▢') : ''),
+      h('i', { className: 'kv-lic kv-lic-' + el.tipe, style: el.tipe !== 'teks' && el.tipe !== 'gambar' && el.tipe !== 'grup' && el.tipe !== 'chart' ? { background: fillCss(el.fill) } : null }, el.tipe === 'teks' ? 'T' : el.tipe === 'gambar' ? '▣' : el.tipe === 'chart' ? '▤' : el.tipe === 'grup' ? (el.komponen ? '◆' : el.salinan ? '◇' : el.tata ? (el.tata.arah === 'baris' ? '⇉' : '⇊') : '▢') : ''),
       h('span', null, el.nama || (el.tipe === 'teks' ? String(el.teks || '').slice(0, 26) : NAMA_TIPE[el.tipe]) || el.id),
       el.kunci === true ? h('button', { title: 'Buka kunci layer', 'aria-label': 'Buka kunci ' + (el.nama || el.id), onClick: e => { e.stopPropagation(); ubah(() => { delete el.kunci }) } }, '🔒') : null,
       h('button', { title: el.sembunyi ? 'Show' : 'Hide', onClick: e => { e.stopPropagation(); ubah(() => { el.sembunyi = !el.sembunyi }) } }, el.sembunyi ? '◌' : '●')))),
@@ -2689,39 +3600,113 @@ function SelF({ label, nilai, set, opsi }) {
   return h('label', { className: 'kv-f' }, h('span', null, label), h('select', { value: nilai ?? '', onChange: e => set(e.target.value) }, opsi.map(o => h('option', { key: String(o.v ?? o), value: o.v ?? o }, o.l ?? o))))
 }
 function Warna({ label, fill, set, bisaKosong }) {
-  const grad = isGrad(fill)
-  const warnaIn = (c, f) => h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(c) ? c : '#000000', onChange: e => f(e.target.value) })
+  const tokens = abTokens(abAktif())
+  const resolved = resolveFillTokens(fill, tokens)
+  const grad = isGrad(resolved)
+  const warnaIn = (c, f) => {
+    const rc = resolveTokenValue(c, tokens, c)
+    return h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(rc) ? rc : '#000000', onChange: e => f(e.target.value) })
+  }
+  const tokColors = S.doc?.tokens?.colors
   return h('div', { className: 'kv-warna' },
     h('div', { className: 'kv-wrow' }, h('span', { className: 'kv-flabel' }, label),
       h('div', { className: 'kv-seg' },
-        h('button', { className: !grad && fill ? 'on' : '', onClick: () => set(warnaUtama(fill) || '#FF4D3D') }, 'Solid'),
-        h('button', { className: grad ? 'on' : '', onClick: () => set(grad ? fill : { warna: [warnaUtama(fill) || '#FF4D3D', '#FFA23C'], sudut: 135 }) }, 'Gradient'),
+        h('button', { className: !grad && fill ? 'on' : '', onClick: () => set(warnaUtama(resolved) || '#FF4D3D') }, 'Solid'),
+        h('button', { className: grad ? 'on' : '', onClick: () => set(grad ? fill : { warna: [warnaUtama(resolved) || '#FF4D3D', '#FFA23C'], sudut: 135 }) }, 'Gradient'),
         bisaKosong ? h('button', { className: !fill ? 'on' : '', onClick: () => set(null) }, 'None') : null)),
     grad
       ? h('div', { className: 'kv-wrow' }, fill.warna.map((c, i) => h(Fragment, { key: i }, warnaIn(c, v => set({ ...fill, warna: fill.warna.map((x, j) => j === i ? v : x) })))),
         h('label', { className: 'kv-f kecil' }, h('span', null, 'Angle'), h('input', { type: 'number', value: fill.sudut ?? 135, onChange: e => set({ ...fill, sudut: Number(e.target.value) }) })))
       : fill ? h('div', { className: 'kv-wrow' }, warnaIn(fill, set), h('input', { className: 'kv-hex', value: fill, onChange: e => set(e.target.value) })) : null,
+    tokColors ? h('div', { className: 'kv-tchips' }, ['bg', 'surface', 'ink', 'muted', 'accent', 'border'].filter(k => tokColors[k]).map(k =>
+      h('button', { key: k, className: 'kv-tchip' + (fill === '$color.' + k ? ' on' : ''), title: `Bind to $color.${k} (${tokColors[k]})`, onClick: () => set('$color.' + k) },
+        h('i', { style: { background: tokColors[k] } }), k))) : null,
     h('div', { className: 'kv-swatch' },
       SWATCH.map(c => h('button', { key: c, title: c, style: { background: c }, onClick: () => set(c) })),
       GRADIEN.map((g, i) => h('button', { key: 'g' + i, style: { background: fillCss(g) }, onClick: () => set(clone(g)) }))))
 }
+function PanelTokens() {
+  const doc = S.doc
+  if (!doc) return null
+  const tok = mergeTokens(doc.tokens || extractTokensFromDoc(doc))
+  const hasExplicit = !!doc.tokens
+  const setTok = (group, key, val) => ubah(d => {
+    if (!d.tokens) bindDocLiteralsToTokens(d)
+    applyTokenUpdates(d, { set: { [group]: { [key]: val } } })
+    kirimBridge({ type: 'kanvas:tokens_updated', file: S.file, tokens: d.tokens })
+  }, true)
+  const applyPreset = id => ubah(d => {
+    restyleDeckTheme(d, id)
+    kirimBridge({ type: 'kanvas:tokens_updated', file: S.file, tokens: d.tokens, tema: d.tema || id })
+    host.notify({ kind: 'info', message: `Tema token "${TOKEN_PRESETS[id].label}" diterapkan ke seluruh halaman (0 kredit).` })
+  })
+  return h(Fragment, null,
+    h('div', { className: 'kv-sectitle' }, 'Global Design Tokens'),
+    !hasExplicit ? h('button', { className: 'kv-tbind', onClick: () => ubah(d => { const n = bindDocLiteralsToTokens(d); host.notify({ kind: 'info', message: `${n} properti diikat ke Design Tokens.` }) }) }, '◈ Ikat warna & font desain ke Tokens') : null,
+    h('span', { className: 'kv-flabel' }, 'Tema 1-Klik (0 kredit)'),
+    h('div', { className: 'kv-tpresets' }, Object.entries(TOKEN_PRESETS).map(([id, p]) =>
+      h('button', { key: id, className: 'kv-tpreset', title: p.label, onClick: () => applyPreset(id) },
+        h('span', { className: 'kv-tswatch' }, [p.colors.bg, p.colors.surface, p.colors.ink, p.colors.accent].map((c, i) => h('i', { key: i, style: { background: c } }))),
+        h('b', null, p.label)))),
+    h('div', { className: 'kv-sectitle' }, 'Colors'),
+    h('div', { className: 'kv-tgrid' }, [['bg', 'Background'], ['surface', 'Surface'], ['ink', 'Heading'], ['body', 'Body'], ['muted', 'Muted'], ['accent', 'Accent'], ['border', 'Border']].map(([k, lbl]) =>
+      h('label', { key: k, className: 'kv-trow' },
+        h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(tok.colors[k]) ? tok.colors[k] : '#101634', onChange: e => setTok('colors', k, e.target.value) }),
+        h('span', null, lbl), h('code', null, tok.colors[k])))),
+    h('div', { className: 'kv-sectitle' }, 'Typography'),
+    h(PilihFont, { nilai: tok.fonts.display, set: v => setTok('fonts', 'display', v) }),
+    h('label', { className: 'kv-f' }, h('span', null, 'Body font'),
+      h('input', { list: 'kv-font-populer', value: tok.fonts.body, onChange: e => setTok('fonts', 'body', e.target.value) })),
+    h('div', { className: 'kv-sectitle' }, 'Radius & Spacing'),
+    h('div', { className: 'kv-row' },
+      h(NumF, { label: 'Radius SM', nilai: tok.radius.sm, min: 0, max: 120, set: v => setTok('radius', 'sm', v || 0) }),
+      h(NumF, { label: 'Radius MD', nilai: tok.radius.md, min: 0, max: 120, set: v => setTok('radius', 'md', v || 0) }),
+      h(NumF, { label: 'Radius LG', nilai: tok.radius.lg, min: 0, max: 120, set: v => setTok('radius', 'lg', v || 0) })),
+    h('div', { className: 'kv-row' },
+      h(NumF, { label: 'Space SM', nilai: tok.spacing.sm, min: 0, max: 120, set: v => setTok('spacing', 'sm', v || 0) }),
+      h(NumF, { label: 'Space MD', nilai: tok.spacing.md, min: 0, max: 120, set: v => setTok('spacing', 'md', v || 0) }),
+      h(NumF, { label: 'Space LG', nilai: tok.spacing.lg, min: 0, max: 120, set: v => setTok('spacing', 'lg', v || 0) })))
+}
+function PanelChart({ el, set }) {
+  const tgt = () => (el.chart && typeof el.chart === 'object' ? el.chart : el)
+  const cur = tgt()
+  const rows = Array.isArray(el.data) ? el.data : (Array.isArray(cur.data) ? cur.data : [])
+  const setField = (k, v) => set(() => { const t = tgt(); t[k] = v; if (t !== el && k in el) delete el[k] })
+  const setRow = (idx, k, v) => setField('data', rows.map((r, i) => i === idx ? { ...r, [k]: k === 'value' ? (Number(v) || 0) : v } : r))
+  return h(Fragment, null,
+    h('div', { className: 'kv-sectitle' }, 'Chart Data'),
+    h(SelF, { label: 'Chart type', nilai: el.chartType || cur.chartType || cur.kind || 'bar', set: v => set(() => { const t = tgt(); t.chartType = v; if (t.kind) t.kind = v }), opsi: [{ v: 'bar', l: 'Vertical Bar' }, { v: 'hbar', l: 'Horizontal Bar' }, { v: 'line', l: 'Line Trend' }, { v: 'donut', l: 'Donut' }] }),
+    h('div', { className: 'kv-row' },
+      h('label', { className: 'kv-f', style: { flex: 2 } }, h('span', null, 'Title'), h('input', { value: el.title ?? cur.title ?? '', onChange: e => setField('title', e.target.value) })),
+      h('label', { className: 'kv-f', style: { flex: 1 } }, h('span', null, 'Unit'), h('input', { value: el.unit ?? cur.unit ?? '', onChange: e => setField('unit', e.target.value) }))),
+    h(Warna, { label: 'Chart accent', fill: el.accent || cur.accent || '$color.accent', set: v => setField('accent', isGrad(v) ? v.warna[0] : v) }),
+    rows.map((r, i) => h('div', { key: i, className: 'kv-row' },
+      h('input', { className: 'kv-hex', value: r.label ?? '', placeholder: 'Label', onChange: e => setRow(i, 'label', e.target.value) }),
+      h('input', { className: 'kv-hex', type: 'number', style: { maxWidth: 74 }, value: r.value ?? 0, onChange: e => setRow(i, 'value', e.target.value) }),
+      h('button', { className: 'kv-x', title: 'Remove row', onClick: () => setField('data', rows.filter((_, j) => j !== i)) }, '✕'))),
+    h('button', { className: 'kv-tbind', onClick: () => setField('data', [...rows, { label: 'Item ' + (rows.length + 1), value: 30 }]) }, '+ Add data point'))
+}
 function PanelKanan() {
   const items = terpilih(), ab = abAktif()
   const set = (fn) => ubah(fn, true)
+  const tabs = h('div', { className: 'kv-rtabs', role: 'tablist' },
+    h('button', { type: 'button', role: 'tab', className: S.rightTab !== 'tokens' ? 'on' : '', onClick: () => { S.rightTab = 'props'; emit() } }, 'Properties'),
+    h('button', { type: 'button', role: 'tab', className: S.rightTab === 'tokens' ? 'on' : '', onClick: () => { S.rightTab = 'tokens'; emit() } }, '◈ Tokens'))
+  if (S.rightTab === 'tokens') return h('aside', { className: 'kv-right' }, tabs, h(PanelTokens))
   if (!items.length) {
-    if (!ab) return h('aside', { className: 'kv-right' })
-    return h('aside', { className: 'kv-right' },
+    if (!ab) return h('aside', { className: 'kv-right' }, tabs)
+    return h('aside', { className: 'kv-right' }, tabs,
       h('div', { className: 'kv-sectitle' }, 'Artboard'),
       h('label', { className: 'kv-f' }, h('span', null, 'Name'), h('input', { value: ab.nama, onChange: e => set(() => { ab.nama = e.target.value }) })),
       h('div', { className: 'kv-row' }, h(NumF, { label: 'Width', nilai: ab.w, set: v => set(() => { ab.w = Math.max(10, v || 10) }) }), h(NumF, { label: 'Height', nilai: ab.h, set: v => set(() => { ab.h = Math.max(10, v || 10) }) })),
       h(SelF, { label: 'Size preset', nilai: '', set: v => { const p = PRESET[+v]; if (p) ubah(() => { ab.w = p.w; ab.h = p.h }) }, opsi: [{ v: '', l: 'Choose a size…' }, ...PRESET.map((p, i) => ({ v: i, l: `${p.nama} (${p.w}×${p.h})` }))] }),
       h(Warna, { label: 'Background', fill: ab.bg || '#FFFFFF', set: v => set(() => { ab.bg = v }) }),
-      h('div', { className: 'kv-hint' }, 'Tip: pick Text, Rectangle or Ellipse above, then click or drag on the artboard. Double-click text to type.'))
+      h('div', { className: 'kv-hint' }, 'Tip: drag on empty space to box-select, hold Space to pan, Shift+A for Auto-Layout, Alt+hover to measure px.'))
   }
   const { el } = items[0], multi = items.length > 1
   if (denganTurunan(items).some(f => terkunci(f.ab, f.el))) return h('aside', { className: 'kv-right' }, 'Buka kunci layer melalui panel Layers untuk mengubahnya.')
   const setEl = fn => set(() => items.forEach(({ el }) => fn(el)))
-  return h('aside', { className: 'kv-right' },
+  return h('aside', { className: 'kv-right' }, tabs,
     h('div', { className: 'kv-sectitle' }, multi ? `${items.length} elements` : (NAMA_TIPE[el.tipe] || el.tipe), h('span', { className: 'kv-id' }, multi ? '' : el.id)),
     h('div', { className: 'kv-btnrow' },
       ['kiri', 'tengah', 'kanan', 'atas', 'tengahV', 'bawah'].map(c => h('button', { key: c, title: 'Align ' + ({ kiri: 'left', tengah: 'center', kanan: 'right', atas: 'top', tengahV: 'middle', bawah: 'bottom' }[c]), onClick: () => ratakan(c) }, { kiri: '⇤', tengah: '↔', kanan: '⇥', atas: '⤒', tengahV: '↕', bawah: '⤓' }[c]))),
@@ -2744,6 +3729,7 @@ function PanelKanan() {
         h('button', { className: el.miring ? 'on' : '', style: { fontStyle: 'italic' }, onClick: () => setEl(e => { e.miring = !el.miring }) }, 'I')),
       h(Warna, { label: 'Text color', fill: el.warna || '#101634', set: v => setEl(e => { e.warna = isGrad(v) ? v.warna[0] : v }) })) : null,
     h(PanelKomponen, { el, multi }),
+    !multi && el.tipe === 'chart' ? h(PanelChart, { el, set }) : null,
     !multi && isGrup(el) && !el.salinan ? h(PanelTata, { el, set }) : null,
     !multi ? h(PanelAnggota, { el, set }) : null,
     !multi && el.tipe === 'path' && el.titik ? h('div', { className: 'kv-hint' }, S.editTitik === el.id ? 'Drag points or handles. Alt = break handle. Delete = remove point. Enter = done.' : 'Double-click to edit points.') : null,
@@ -2765,7 +3751,7 @@ function PanelKanan() {
 }
 
 /* ---------- toolbar, menu, modal, presentasi ---------- */
-const ALAT = [['pilih', '↖', 'Select (V)'], ['tangan', '✋', 'Pan (H / Space)'], ['teks', 'T', 'Text (T)'], ['kotak', '▢', 'Rectangle (R)'], ['elips', '◯', 'Ellipse (O)'], ['komentar', '💬', 'Comment (C) — click a spot, tell the agent what to change'], ['pena', '✒', 'Pen (P): click for a point, drag for a curve, click the first point to close, Enter to finish']]
+const ALAT = [['pilih', '↖', 'Select (V) · Drag empty space to box-select'], ['tangan', '✋', 'Pan (H / Space)'], ['frame', '⬚', 'Frame (F) · Auto-Layout container'], ['teks', 'T', 'Text (T)'], ['kotak', '▢', 'Rectangle (R)'], ['elips', '◯', 'Ellipse (O)'], ['komentar', '💬', 'Comment (C) — click a spot, tell the agent what to change'], ['pena', '✒', 'Pen (P): click for a point, drag for a curve, click the first point to close, Enter to finish']]
 function MenuBrand() {
   const list = daftarBrand(), cur = brandAktif()
   const pakaiWarna = hex => {
@@ -2849,6 +3835,7 @@ function Atas({ diPane } = {}) {
     h('div', { className: 'kv-tools' },
       h(TombolPatch), h('button', { title: 'Undo (Ctrl+Z)', disabled: !S.undo.length, onClick: undo }, '↶'), h('button', { title: 'Redo (Ctrl+Y)', disabled: !S.redo.length, onClick: redo }, '↷')),
     h('div', { style: { flex: 1 } }),
+    h('button', { className: 'kv-ghost' + (S.panelKanan && S.rightTab === 'tokens' && (S.sel.length || S.propAb) ? ' on' : ''), title: 'Design Tokens (Global colors, fonts, radius — 0 credits)', onClick: () => { S.panelKanan = true; S.propAb = true; S.rightTab = S.rightTab === 'tokens' ? 'props' : 'tokens'; emit() } }, '◈', h('span', { className: 'kv-lbl' }, ' Tokens')),
     h('div', { className: 'kv-dd' }, h('button', { className: 'kv-ghost', title: 'Brand Kits (colors, fonts, apply)', onClick: () => { muatBrand(); S.menu = S.menu === 'brand' ? null : 'brand'; emit() } },
       '🎨', h('span', { className: 'kv-lbl' }, br ? ` ${br.name.slice(0, 12)}` : ' Brand')),
       S.menu === 'brand' ? h(MenuBrand) : null),
@@ -3069,6 +4056,8 @@ function KanvasApp({ diPane } = {}) {
     else if (mod && k === 'd') { e.preventDefault(); duplikatSel() }
     else if (mod && k === 'g') { e.preventDefault(); e.shiftKey ? lepasGrup() : grupkanSel() }
     else if (mod && e.altKey && k === 'k') { e.preventDefault(); jadikanKomponen() }
+    else if (mod && k === 'k') { e.preventDefault(); picuCmdK() }
+    else if (e.shiftKey && !mod && k === 'a') { e.preventDefault(); toggleAutoLayoutSel() }
     else if (mod && k === 'c') {
       const pilihIds = new Set(S.sel)
       S.clip = terpilih().filter(({ el }) => { for (let x = el; x.induk;) { if (pilihIds.has(x.induk)) return false; x = cariEl(x.induk)?.el; if (!x) break } return true })
@@ -3094,7 +4083,7 @@ function KanvasApp({ diPane } = {}) {
     else if (k === ' ' && !SPASI.on) { SPASI.on = true; root.current?.classList.add('kv-spasi') }
     else if (!mod && k === 'i') { S.pilihIkon = true; emit() }
     else if (!mod && k === 'c') { S.tool = 'komentar'; emit() }
-    else if (!mod && { v: 1, h: 1, t: 1, r: 1, o: 1, p: 1 }[k]) { if (S.pena) selesaiPena(false); S.tool = { v: 'pilih', h: 'tangan', t: 'teks', r: 'kotak', o: 'elips', p: 'pena' }[k]; emit() }
+    else if (!mod && { v: 1, h: 1, f: 1, t: 1, r: 1, o: 1, p: 1 }[k]) { if (S.pena) selesaiPena(false); S.tool = { v: 'pilih', h: 'tangan', f: 'frame', t: 'teks', r: 'kotak', o: 'elips', p: 'pena' }[k]; emit() }
     else if (mod && k === '.') { e.preventDefault(); S.fokus = !S.fokus; emit() }
     else if (e.shiftKey && k === '!') fitSemua()
     else if (e.shiftKey && k === '@') fitAb(abAktif())
@@ -3126,7 +4115,7 @@ function KanvasApp({ diPane } = {}) {
           h('button', { className: S.fokus ? 'on' : '', title: 'Focus mode (Ctrl+.)', onClick: () => { S.fokus = !S.fokus; emit() } }, '⛶'),
           h('i', { className: 'kv-sep' }),
           h('button', { title: 'Zoom out', onClick: () => { const v = ukuranView(); zoomDi(1 / 1.25, v.w / 2, v.h / 2) } }, '−'),
-          h('button', { className: 'kv-zoom', title: 'Zoom to fit (Shift+1)', onClick: fitSemua }, Math.round(S.zoom * 100) + '%'),
+          h('button', { ref: el => { ZOOM_BTN.el = el }, className: 'kv-zoom', title: 'Zoom to fit (Shift+1)', onClick: fitSemua }, Math.round(S.zoom * 100) + '%'),
           h('button', { title: 'Zoom in', onClick: () => { const v = ukuranView(); zoomDi(1.25, v.w / 2, v.h / 2) } }, '+'))),
       S.fokus ? null : h('footer', { className: 'kv-status' },
         h('span', null, S.status || (S.dirty ? 'Unsaved…' : 'Saved ✓')),
@@ -3235,14 +4224,43 @@ const CSS = `
 .kv-ab.aktif{box-shadow:0 14px 50px rgba(0,0,0,.24),0 0 0 2px var(--kv-acc)}
 .kv-ablabel{position:absolute;left:0;white-space:nowrap;color:var(--ui-text-tertiary);font-weight:700;cursor:move;user-select:none}
 .kv-ab.aktif .kv-ablabel{color:var(--kv-acc)}
+.kv-ablabel.kv-ab-before{color:#94A3B8}
+.kv-ablabel.kv-ab-after{color:#FF7B6B}
+.kv-ab.kv-role-after{box-shadow:0 14px 48px rgba(0,0,0,.22),0 0 0 1.5px rgba(255,77,61,.45)}
 .kv-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#8a90a8;font:600 18px system-ui}
 .kv-sel{position:absolute;border-style:solid;border-color:var(--kv-acc);pointer-events:none;box-sizing:border-box}
 .kv-h{position:absolute;background:#fff;border-style:solid;border-color:var(--kv-acc);border-radius:3px;pointer-events:auto;box-sizing:border-box}
 .kv-h-nw{left:0;top:0;cursor:nwse-resize}.kv-h-n{left:50%;top:0;cursor:ns-resize}.kv-h-ne{right:0;top:0;cursor:nesw-resize}.kv-h-e{right:0;top:50%;cursor:ew-resize}
 .kv-h-se{right:0;bottom:0;cursor:nwse-resize}.kv-h-s{left:50%;bottom:0;cursor:ns-resize}.kv-h-sw{left:0;bottom:0;cursor:nesw-resize}.kv-h-w{left:0;top:50%;cursor:ew-resize}
 .kv-h-n,.kv-h-s{transform:translateX(-50%)}.kv-h-e,.kv-h-w{transform:translateY(-50%)}
+.kv-aipill{position:absolute;z-index:26;pointer-events:auto;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:#101532;color:#F8FAFC!important;font:700 11.5px "Plus Jakarta Sans",system-ui,sans-serif;white-space:nowrap;box-shadow:0 8px 22px rgba(10,14,32,.42);transition:transform .12s,background .15s}
+.kv-aipill:hover{background:#FF4D3D;border-color:#FF4D3D}
+.kv-aipill-star{color:#FFD166;font-size:12px}
+.kv-aipill:hover .kv-aipill-star{color:#FFF}
+.kv-aipill kbd{font:600 10px ui-monospace,monospace;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.14);color:#CBD5E1}
 .kv-dim{position:absolute;left:50%;transform:translateX(-50%);background:var(--kv-grad);color:#fff;font-weight:700;white-space:nowrap}
-.kv-guide{position:absolute;background:#ff2bd6;pointer-events:none}
+.kv-guide{position:absolute;background:#ff2bd6;pointer-events:none;z-index:8}
+.kv-marquee{position:absolute;border-style:solid;border-color:#2F6BFF;background:rgba(47,107,255,.11);pointer-events:none;z-index:9;box-sizing:border-box}
+.kv-measure{position:absolute;background:#FF3B30;pointer-events:none;z-index:9}
+.kv-measure-lbl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#FF3B30;color:#fff;font-weight:700;white-space:nowrap;line-height:1.1}
+.kv-ab-cull{position:absolute;inset:0;opacity:.92}
+.kv-rtabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:9px;background:var(--ui-bg-elevated);border:1px solid var(--ui-stroke-secondary);margin-bottom:4px}
+.kv-rtabs button{height:26px;border:0;border-radius:6px;background:transparent;font-weight:700;font-size:11.5px;color:var(--ui-text-secondary)}
+.kv-rtabs button.on{background:var(--kv-grad);color:#fff}
+.kv-tpresets{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kv-tpreset{display:flex;flex-direction:column;gap:5px;padding:7px;border-radius:9px;border:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-elevated);text-align:left}
+.kv-tpreset:hover{border-color:var(--kv-acc)}
+.kv-tpreset b{font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv-tswatch{display:flex;gap:3px}.kv-tswatch i{flex:1;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.12)}
+.kv-tgrid{display:flex;flex-direction:column;gap:5px}
+.kv-trow{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:7px;background:var(--ui-bg-elevated);font-size:11.5px}
+.kv-trow input[type=color]{width:24px;height:22px;padding:0;border:1px solid var(--ui-stroke-secondary);border-radius:5px;background:transparent;flex:none}
+.kv-trow span{flex:1;font-weight:600}.kv-trow code{font-size:10.5px;color:var(--ui-text-tertiary);font-family:ui-monospace,monospace}
+.kv-tchips{display:flex;flex-wrap:wrap;gap:4px}
+.kv-tchip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border-radius:6px;border:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-primary);font-size:10.5px;font-weight:600}
+.kv-tchip.on{border-color:var(--kv-acc);box-shadow:0 0 0 1px var(--kv-acc)}
+.kv-tchip i{width:10px;height:10px;border-radius:3px;border:1px solid rgba(0,0,0,.15)}
+.kv-tbind{width:100%;height:30px;border-radius:8px;border:1px dashed var(--kv-acc);background:rgba(255,90,60,.08);color:var(--kv-acc);font-weight:700;font-size:11.5px}
 .kv-teksedit{position:absolute;background:rgba(255,255,255,.6);border:0;outline:2px solid var(--kv-acc);resize:none;padding:0;margin:0;overflow:hidden;white-space:pre-wrap;box-sizing:content-box}
 .kv-f{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .kv-f span,.kv-flabel{font-size:10.5px;color:var(--ui-text-tertiary);font-weight:600}
@@ -3665,6 +4683,7 @@ export default {
     const fontSiap = () => emit()
     document.fonts?.addEventListener?.('loadingdone', fontSiap)
     ctx.onDispose(() => { st.remove(); lk.remove(); document.fonts?.removeEventListener?.('loadingdone', fontSiap); clearTimeout(_simpanT); clearTimeout(_aktifT); if (S.dirty) simpanSekarang() })
+    pasangBridge()
     ctx.setInterval(() => { pantau().catch(() => {}) }, 1200)
     siapFolder().catch(e => { S.fase = 'error'; S.pesan = e?.message || String(e); emit() })
 
@@ -3681,4 +4700,4 @@ export default {
 }
 
 /* =============== 11. ENGINE (dipakai app lokal & perender untuk agent) =============== */
-export const engine = { S, emit, buka, urlGambarAman, sinkronKomponen, bidangDariTitik, terapkanTata, urutPohon, muatFontDoc, fontGagal, namaFont, normalisasi, layoutTeks, tinggi, fontStr, gambarAb, svgAb, buatPdf, buatPdfBytes, keBlob, GOOGLE_FONTS, LOGO_SVG }
+export const engine = { S, emit, buka, urlGambarAman, sinkronKomponen, bidangDariTitik, terapkanTata, urutPohon, muatFontDoc, fontGagal, namaFont, normalisasi, layoutTeks, tinggi, fontStr, gambarAb, svgAb, chartSvgString, fillCss, isGrad, gradSvg, skalaPath, CAP, buatPdf, buatPdfBytes, keBlob, abTokens, resolveDocTokens, resolveElementTokens, resolveFillTokens, mergeTokens, extractTokensFromDoc, bindDocLiteralsToTokens, restyleDeckTheme, TOKEN_PRESETS, GOOGLE_FONTS, LOGO_SVG }

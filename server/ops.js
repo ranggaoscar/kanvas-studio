@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { sinkronKomponen, catatTimpaan, lepasInstance } from './komponen.js'
 import { bidangDariTitik } from './pena.js'
 import { backfillIds, heal } from './heal.js'
+import { isTokenRef, applyTokenUpdates } from './tokens.js'
 
-const TIPE = ['teks', 'kotak', 'elips', 'gambar', 'path', 'grup']
+const TIPE = ['teks', 'kotak', 'elips', 'gambar', 'path', 'grup', 'chart']
+const TIPE_ALIAS = { frame: 'grup', group: 'grup', text: 'teks', rect: 'kotak', rectangle: 'kotak', ellipse: 'elips', circle: 'elips', image: 'gambar', vector: 'path', icon: 'ikon', instance: 'salinan' }
+const CHART_TYPES = new Set(['bar', 'hbar', 'line', 'donut', 'pie', 'table', 'diagram', 'flow'])
 // ikon Lucide (app/dist/ikon.json, dibuat saat build)
 let _ikon = null
 export function dataIkon() {
@@ -33,7 +36,10 @@ function ikonKePath(e) {
 }
 const ALIAS = {
   add_artboard: 'artboard', update_artboard: 'ubah_artboard', delete_artboard: 'hapus_artboard',
-  add: 'tambah', update: 'ubah', delete: 'hapus', order: 'urut', title: 'judul', tambah_artboard: 'artboard', group: 'grupkan', ungroup: 'lepas_grup', make_component: 'jadikan_komponen', detach: 'lepas_salinan'
+  add: 'tambah', insert_node: 'tambah', update: 'ubah', update_node: 'ubah', delete: 'hapus', delete_node: 'hapus',
+  order: 'urut', title: 'judul', tambah_artboard: 'artboard', group: 'grupkan', ungroup: 'lepas_grup',
+  make_component: 'jadikan_komponen', detach: 'lepas_salinan',
+  restyle_tokens: 'tokens', update_tokens: 'tokens'
 }
 export const PRESET = {
   'slide': [1920, 1080], 'slide-16x9': [1920, 1080], 'slide-4x3': [1600, 1200],
@@ -45,6 +51,7 @@ export const PRESET = {
 const uid = (p, pakai) => { let id; do id = p + Math.random().toString(36).slice(2, 7); while (pakai.has(id)); pakai.add(id); return id }
 const salah = m => { throw new Error(m) }
 const angka = (v, nama) => (v == null || Number.isFinite(Number(v))) ? v : salah(`${nama} must be a number`)
+const angkaAtauToken = (v, nama) => (v == null || isTokenRef(v) || Number.isFinite(Number(v))) ? v : salah(`${nama} must be a number or $token`)
 
 function semuaId(doc) {
   const s = new Set()
@@ -72,13 +79,16 @@ const keturunan = (ab, id) => { const out = [], jalan = x => { for (const c of a
 // elemen bersarang { tipe: "grup", anak: [...] } → daftar datar dengan `induk`
 function ratakan(list, induk, pakai, out = [], cariInduk = () => null, buatId = uid) {
   for (const e of list) {
-    const { anak, ...el } = e
+    const { anak, children, ...el } = e
+    const kids = Array.isArray(anak) ? anak : Array.isArray(children) ? children : null
+    if (el.type && !el.tipe) { el.tipe = el.type; delete el.type }
+    if (typeof el.tipe === 'string' && TIPE_ALIAS[el.tipe.toLowerCase()]) el.tipe = TIPE_ALIAS[el.tipe.toLowerCase()]
     const id = el.id && !pakai.has(el.id) ? (pakai.add(el.id), el.id) : buatId(el.tipe === 'grup' ? 'g' : 'e', pakai, !el.id)
     const idInduk = induk || el.induk, g = idInduk ? (out.find(x => x.id === idInduk) || cariInduk(idInduk)) : null
     // teks tanpa lebar di dalam auto-layout: kolom → memenuhi lebar grup, baris → selebar isinya; di luar grup → 600
     if (el.tipe === 'teks' && el.w == null && el.lebar == null) { if (g?.tata) el.lebar = g.tata.arah === 'baris' ? 'peluk' : 'isi'; else el.w = 600 }
     out.push(cekElemen({ ...el, id, ...(idInduk ? { induk: idInduk } : {}) }))
-    if (Array.isArray(anak)) { if (el.tipe !== 'grup') salah(`${id}: only a grup can have "anak" (children)`); ratakan(anak, id, pakai, out, cariInduk, buatId) }
+    if (kids) { if (el.tipe !== 'grup') salah(`${id}: only a grup can have "anak" (children)`); ratakan(kids, id, pakai, out, cariInduk, buatId) }
   }
   return out
 }
@@ -88,6 +98,9 @@ function cekTata(el) {
   if (t.arah && !['baris', 'kolom'].includes(t.arah)) salah(`${el.id}.tata.arah: baris (horizontal) | kolom (vertical)`)
   if (t.rata && !['awal', 'tengah', 'akhir', 'regang'].includes(t.rata)) salah(`${el.id}.tata.rata: awal | tengah | akhir | regang`)
   if (t.sebar && !['awal', 'tengah', 'akhir', 'antara'].includes(t.sebar)) salah(`${el.id}.tata.sebar: awal | tengah | akhir | antara`)
+  angkaAtauToken(t.jarak, `${el.id}.tata.jarak`)
+  if (Array.isArray(t.padding)) t.padding.forEach((pv, idx) => angkaAtauToken(pv, `${el.id}.tata.padding[${idx}]`))
+  else angkaAtauToken(t.padding, `${el.id}.tata.padding`)
   t.arah ??= 'kolom'
 }
 // { tipe: "salinan", dari: "<id atau nama komponen>", timpa: { "<id/nama bagian>": { teks: … } } } → grup instance
@@ -106,10 +119,19 @@ function siapkanSalinan(el) {
   return { ...sisa, tipe: 'grup', salinan: m.id, ...(Object.keys(timpa).length ? { timpa } : {}) }
 }
 function cekElemen(el) {
+  if (el.type && !el.tipe) { el.tipe = el.type; delete el.type }
+  if (typeof el.tipe === 'string' && TIPE_ALIAS[el.tipe.toLowerCase()]) el.tipe = TIPE_ALIAS[el.tipe.toLowerCase()]
   if (el.tipe === 'salinan') { const p = siapkanSalinan(el); for (const k of Object.keys(el)) delete el[k]; Object.assign(el, p); return el }
   if (el.tipe === 'ikon') { const p = ikonKePath(el); for (const k of Object.keys(el)) delete el[k]; Object.assign(el, p) }
   if (!TIPE.includes(el.tipe)) salah(`unknown type "${el.tipe}" (use: ${TIPE.join(', ')}, or ikon / salinan)`)
-  for (const k of ['x', 'y', 'w', 'h', 'ukuran', 'tebal', 'radius', 'rotasi', 'opacity', 'lh', 'spasi']) angka(el[k], `${el.id}.${k}`)
+  for (const k of ['x', 'y', 'w', 'h', 'ukuran', 'tebal', 'rotasi', 'opacity', 'lh', 'spasi']) angka(el[k], `${el.id}.${k}`)
+  angkaAtauToken(el.radius, `${el.id}.radius`)
+  if (el.tipe === 'chart') {
+    const ct = String(el.chartType || el.jenis || 'bar').toLowerCase()
+    if (!CHART_TYPES.has(ct)) salah(`${el.id}.chartType: bar | hbar | line | donut | table | diagram`)
+    el.chartType = ct
+    el.w ??= 680; el.h ??= 380
+  }
   // path dari titik (koordinat artboard): { tipe: "path", titik: [{ x, y, ix?, iy?, ox?, oy? }], tutup } → kotak, vb, d dihitung
   if (el.tipe === 'path' && Array.isArray(el.titik) && !el.d) {
     if (el.titik.length < 2 || el.titik.some(t => !Number.isFinite(Number(t.x)) || !Number.isFinite(Number(t.y)))) salah(`${el.id}: "titik" needs at least 2 points { x, y }`)
@@ -195,6 +217,12 @@ export function terapkanOps(asli, ops, { auto_heal = false } = {}) {
       })))
       if (pending && (removesSource || targets.some(derived) || (['hapus', 'lepas_grup', 'lepas_salinan'].includes(op) && targets.some(id => instanceIds.has(id))))) materialisasi()
       if (op === 'judul') { doc.judul = String(o.judul ?? o.title ?? doc.judul); hasil.push(`title → ${doc.judul}`) }
+      else if (op === 'tokens') {
+        const scope = o.scope || (o.artboard ? 'artboard' : 'document')
+        const abId = o.artboard || (scope === 'artboard' ? o.id : null)
+        applyTokenUpdates(doc, { preset: o.preset || null, set: o.set || null, scope, artboard: abId, bind: !!o.bind })
+        hasil.push(`tokens updated (${scope}${abId ? ' ' + abId : ''}${o.preset ? ' · preset ' + o.preset : ''})`)
+      }
       else if (op === 'artboard') {
         const akhir = doc.artboards.at(-1)
         const [W, H] = o.w && o.h ? [o.w, o.h] : PRESET[String(o.ukuran || '').toLowerCase()] || (akhir ? [akhir.w, akhir.h] : [1920, 1080])

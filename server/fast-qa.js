@@ -3,8 +3,9 @@
 // visual balance & focal hierarchy, 60-30-10 color discipline, and spacing rhythm.
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { tasteSaran } from './taste.js'
+import { resolveDocTokens } from './tokens.js'
 
-const TIPE = new Set(['teks', 'kotak', 'elips', 'gambar', 'path', 'grup'])
+const TIPE = new Set(['teks', 'kotak', 'elips', 'gambar', 'path', 'grup', 'chart'])
 
 function hexRgb(c) {
   let s = String(c || '').trim().replace(/^#/, '')
@@ -76,7 +77,8 @@ function grupSah(byId) {
   return true
 }
 
-export function fastQa(doc) {
+export function fastQa(docInput) {
+  const doc = resolveDocTokens(docInput)
   const masalah = [], saran = [], metrik = [], ids = new Set()
   if (!doc.artboards.length) masalah.push('No artboards.')
   for (const ab of doc.artboards) {

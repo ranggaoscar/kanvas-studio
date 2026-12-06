@@ -559,3 +559,69 @@ export function buildDataVizElement(opts, { abBg = '#FFFFFF', brand = null } = {
   if (type === 'diagram' || type === 'flow') return buildDiagram(opts, T)
   throw new Error(`Unknown dataviz type "${opts.type}". Use: bar, hbar, line, donut, table, diagram.`)
 }
+
+function flattenChartTree(node, rootId, parentId, out, seq) {
+  const { anak, ...rest } = node
+  const id = parentId === null ? rootId : `${rootId}__c${++seq.n}`
+  const el = { ...rest, id, ...(parentId ? { induk: parentId } : {}) }
+  el.x ??= 0; el.y ??= 0
+  out.push(el)
+  if (Array.isArray(anak)) {
+    for (const child of anak) flattenChartTree(child, rootId, id, out, seq)
+  }
+}
+
+/**
+ * Deterministically expand first-class `tipe: "chart"` nodes into standard Kanvas elements
+ * on a cloned/resolved document (used by PPTX export, Design-to-Code, QA, and Vector PDF).
+ */
+export function expandChartsInDoc(doc) {
+  if (!doc || !Array.isArray(doc.artboards)) return doc
+  for (const ab of doc.artboards) {
+    if (!Array.isArray(ab.elemen) || !ab.elemen.some(e => e?.tipe === 'chart')) continue
+    const next = []
+    for (const el of ab.elemen) {
+      if (el?.tipe !== 'chart') { next.push(el); continue }
+      const c = el.chart && typeof el.chart === 'object' ? el.chart : {}
+      const chartType = String(el.chartType || c.chartType || c.kind || el.jenis || 'bar').toLowerCase()
+      const baseTheme = { ...(c.theme || {}), ...(el.theme || {}) }
+      if ((el.accent || c.accent) && !baseTheme.accent) baseTheme.accent = el.accent || c.accent
+      if (el.fill && typeof el.fill === 'string' && !baseTheme.bg) baseTheme.bg = el.fill
+      const opts = {
+        type: chartType,
+        title: el.title ?? c.title ?? el.judul ?? '',
+        subtitle: el.subtitle ?? c.subtitle ?? el.subjudul ?? '',
+        unit: el.unit ?? c.unit ?? el.satuan ?? '',
+        x: Number(el.x) || 0,
+        y: Number(el.y) || 0,
+        w: Number(el.w) || 680,
+        h: Number(el.h) || 380,
+        data: el.data ?? c.data,
+        labels: el.labels ?? c.labels,
+        series: el.series ?? c.series,
+        columns: el.columns ?? c.columns,
+        rows: el.rows ?? c.rows,
+        nodes: el.nodes ?? c.nodes,
+        orientation: el.orientation ?? c.orientation,
+        showCard: el.showCard ?? c.showCard,
+        showArea: el.showArea ?? c.showArea,
+        theme: baseTheme
+      }
+      try {
+        const built = buildDataVizElement(opts, { abBg: ab.bg || '#FFFFFF' })
+        if (el.nama) built.nama = el.nama
+        if (el.opacity != null) built.opacity = el.opacity
+        if (el.sembunyi) built.sembunyi = true
+        if (el.induk) built.induk = el.induk
+        const flat = []
+        flattenChartTree(built, el.id || 'chart', null, flat, { n: 0 })
+        if (el.induk && flat[0]) flat[0].induk = el.induk
+        next.push(...flat)
+      } catch {
+        next.push(el)
+      }
+    }
+    ab.elemen = next
+  }
+  return doc
+}

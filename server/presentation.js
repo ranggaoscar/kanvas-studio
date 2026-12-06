@@ -7,6 +7,7 @@ import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS, DECK_THEM
 import { buildDataVizElement, tonalSeries } from './dataviz.js'
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
+import { TOKEN_PRESETS, mergeTokens } from './tokens.js'
 
 export { analyzeTabularData }
 
@@ -880,7 +881,7 @@ export function buildPresentationDoc({
     const pfx = `s${idx + 1}`
     const visual = chooseVisualType(sl)
     const type = chartTypes.has(visual) ? 'chart' : visual
-    const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
+    const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (type === 'showcase' && Boolean(sl.imageSrc)) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
     const palette = brand?.colors && !tema ? ad.palette : pagePalette(theme, dark)
     const accent = palette.accent, rule = palette.rule || palette.muted
     const inkAccent = ensureTextContrast(accent, palette.surface || palette.bg)
@@ -999,6 +1000,78 @@ export function buildPresentationDoc({
       const box = { x: mx, y: bodyTop + 28, w: cw, h: bodyH - 40 }
       if (sl.direction !== 'vertical' && nodes.length >= 2 && nodes.length <= 5) els.push(...compactStepper(nodes, { ...box, palette, fonts, radius }))
       else els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', ...box }, { abBg: palette.bg, brand }))
+    } else if (type === 'spotlight') {
+      pushHeader()
+      const leftW = Math.round(cw * 0.42), gap = 48, rightX = mx + leftW + gap, rightW = cw - leftW - gap
+      const statVal = String(sl.stat ?? sl.value ?? sl.metrics?.[0]?.value ?? '—')
+      const statLbl = String(sl.statLabel ?? sl.label ?? sl.metrics?.[0]?.label ?? sl.eyebrow ?? 'KEY METRIC')
+      els.push({
+        id: `${pfx}_sp_l`, tipe: 'grup', nama: 'Spotlight Stat', x: mx, y: bodyTop + 16, w: leftW, h: bodyH - 36,
+        fill: palette.surface, radius, garis: { tebal: strokeW, warna: rule },
+        tata: { arah: 'kolom', jarak: 22, padding: 40, rata: 'regang', sebar: 'tengah' },
+        anak: [
+          { tipe: 'kotak', w: 72, h: 5, fill: accent, radius: 2, dekoratif: true },
+          { tipe: 'teks', teks: statVal, font: fonts.display, ukuran: 118, tebal: 800, warna: inkAccent, lh: 1.08, spasi: -2 },
+          { tipe: 'teks', teks: statLbl, font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 1.8, warna: palette.muted, lh: 1.3 }
+        ]
+      })
+      const rightKids = []
+      if (sl.body) rightKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.display, ukuran: 32, tebal: 700, warna: cardInk, lh: 1.28 })
+      for (const b of (sl.bullets || []).slice(0, 4)) {
+        rightKids.push({ tipe: 'teks', teks: `→  ${b}`, font: fonts.body, ukuran: 23, tebal: 500, warna: ensureTextContrast(palette.muted, '#FFFFFF'), lh: 1.42 })
+      }
+      els.push({
+        id: `${pfx}_sp_r`, tipe: 'grup', nama: 'Spotlight Context', x: rightX, y: bodyTop + 16, w: rightW, h: bodyH - 36,
+        ...editorialCard(accent, palette.bg, radius, true),
+        tata: { arah: 'kolom', jarak: 20, padding: 40, rata: 'regang', sebar: 'tengah' },
+        anak: rightKids.length ? rightKids : [{ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.body, ukuran: 26, warna: cardInk }]
+      })
+    } else if (type === 'comparison') {
+      pushHeader()
+      const gap = 32, colW = Math.floor((cw - gap) / 2), colH = bodyH - (sl.body ? 104 : 36)
+      const leftTitle = String(sl.leftTitle || 'Sebelumnya')
+      const rightTitle = String(sl.rightTitle || 'Sesudah Upgrade')
+      const leftItems = (Array.isArray(sl.leftItems) ? sl.leftItems : (sl.bullets || []).slice(0, 3)).slice(0, 5)
+      const rightItems = (Array.isArray(sl.rightItems) ? sl.rightItems : (sl.bullets || []).slice(3, 6)).slice(0, 5)
+      els.push({
+        id: `${pfx}_cmp_l`, tipe: 'grup', nama: 'Comparison Left', x: mx, y: bodyTop + 16, w: colW, h: colH,
+        fill: palette.surface, radius, garis: { tebal: strokeW, warna: rule },
+        tata: { arah: 'kolom', jarak: 16, padding: 34, rata: 'regang' },
+        anak: [
+          { tipe: 'teks', teks: '01  ·  ' + leftTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: palette.muted, lh: 1.2 },
+          { tipe: 'kotak', lebar: 'isi', h: 1, fill: rule, dekoratif: true },
+          ...(leftItems.length ? leftItems : ['—']).map(it => ({ tipe: 'teks', teks: `—  ${it}`, font: fonts.body, ukuran: 23, tebal: 400, warna: palette.muted, lh: 1.4 }))
+        ]
+      })
+      els.push({
+        id: `${pfx}_cmp_r`, tipe: 'grup', nama: 'Comparison Right', x: mx + colW + gap, y: bodyTop + 16, w: colW, h: colH,
+        ...editorialCard(accent, palette.bg, radius, true),
+        tata: { arah: 'kolom', jarak: 16, padding: 34, rata: 'regang' },
+        anak: [
+          { tipe: 'teks', teks: '02  ·  ' + rightTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: cardAccent, lh: 1.2 },
+          { tipe: 'kotak', lebar: 'isi', h: 3, fill: accent, dekoratif: true },
+          ...(rightItems.length ? rightItems : ['—']).map(it => ({ tipe: 'teks', teks: `✓  ${it}`, font: fonts.body, ukuran: 23, tebal: 600, warna: cardInk, lh: 1.4 }))
+        ]
+      })
+      if (sl.body) els.push({ tipe: 'teks', x: mx, y: bodyBottom - 68, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, warna: palette.muted, lh: 1.35 })
+    } else if (type === 'showcase' && sl.imageSrc) {
+      // Dramatic full-bleed asymmetric keynote showcase: edge-to-edge hero visual on right + dark editorial story column on left
+      const splitX = Math.round(W * 0.46)
+      els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed showcase visual', x: splitX, y: 0, w: W - splitX, h: H, src: sl.imageSrc, fit: 'cover', radius: 0, dekoratif: true })
+      const copyW = splitX - mx - 56
+      const stack = []
+      if (sl.eyebrow) stack.push({ tipe: 'teks', teks: String(sl.eyebrow), font: fonts.mono, ukuran: 18, tebal: 700, kapital: true, spasi: 2.5, warna: accent, lh: 1.2 })
+      stack.push({ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.display, ukuran: 60, tebal: 800, warna: palette.text, lh: 1.06, spasi: -1.5 })
+      stack.push({ tipe: 'kotak', w: 88, h: 4, fill: accent, radius: 0, dekoratif: true })
+      if (sl.body) stack.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 26, tebal: 400, warna: palette.muted, lh: 1.45 })
+      for (const b of (sl.bullets || []).slice(0, 4)) {
+        stack.push({ tipe: 'teks', teks: `•  ${b}`, font: fonts.body, ukuran: 22, tebal: 500, warna: palette.text, lh: 1.4 })
+      }
+      els.push({
+        id: `${pfx}_sh_l`, tipe: 'grup', nama: 'Showcase Story', x: mx, y: my + 32, w: copyW, h: H - my * 2 - 96, fill: null,
+        tata: { arah: 'kolom', jarak: 22, padding: 0, rata: 'regang', sebar: 'tengah' },
+        anak: stack
+      })
     } else if (type === 'split') {
       pushHeader()
       const leftW = Math.round(cw * (sl.imageSrc ? .43 : .54)), gap = sl.imageSrc ? 76 : 48
@@ -1082,7 +1155,7 @@ export function buildPresentationDoc({
       }
     }
 
-    if (type !== 'cover' && type !== 'closing') {
+    if (type !== 'cover' && type !== 'closing' && !(type === 'showcase' && sl.imageSrc)) {
       els.push(...railElements(pfx, { W, H, mx, my, deckTitle: judul, slideNum: idx + 1, total, palette, mono: fonts.mono, rule }))
     }
 
@@ -1100,7 +1173,8 @@ export function buildPresentationDoc({
     })
   })
 
-  const doc = normalisasi({ versi: 1, judul, tema: themeId, ...(brand ? { brand: brand.id } : {}), artboards })
+  const docTokens = mergeTokens(TOKEN_PRESETS[themeId] || TOKEN_PRESETS['studio-light'])
+  const doc = normalisasi({ versi: 1, judul, tema: themeId, tokens: docTokens, ...(brand ? { brand: brand.id } : {}), artboards })
   fitDeckText(doc)
   return { doc, tema: themeId, direction: ad.direction, slideCount: artboards.length }
 }

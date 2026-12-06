@@ -116,8 +116,8 @@ function pilihId(items, ids, key) {
 
 function proyeksiBaca(doc, { mode = 'full', artboard_ids, element_ids }) {
   if (mode === 'full') return doc
-  const { judul, versi, brand } = doc, boards = doc.artboards || []
-  const meta = { judul, versi, brand }
+  const { judul, versi, brand, tokens } = doc, boards = doc.artboards || []
+  const meta = { judul, versi, brand, ...(tokens ? { tokens } : {}) }
   if (mode === 'summary') return { ...meta, artboards: boards.map(({ id, nama, w, h, elemen = [] }) => ({
     id, nama, w, h, jumlah_elemen: elemen.length, elemen: elemen.map(({ id, tipe, induk, teks, x, y, w, h, src }) => ({
       id, tipe, induk, x, y, w, h,

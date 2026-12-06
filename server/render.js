@@ -1,6 +1,6 @@
 // Render desain lewat Chrome/Edge headless + render.html (engine yang sama dengan kanvas).
 // Hasil: PNG/JPG (data URL), SVG (teks), atau PDF, plus hasil pemeriksaan desain.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,9 +29,68 @@ export function envMinimal(sumber = process.env) {
   return out
 }
 
+function isValidPdfBuf(buf) {
+  return Buffer.isBuffer(buf) && buf.length > 200 && buf.subarray(0, 5).toString('ascii') === '%PDF-'
+}
+
+export async function renderVectorPdf(studio, { file, artboard, artboard_ids }) {
+  const browser = cariBrowser()
+  if (!browser) return { ok: false, error: 'Chrome or Edge not found. Install Google Chrome or set KANVAS_BROWSER.' }
+  // Fast loopback preflight so missing files fail immediately instead of printing an empty PDF
+  let judul = ''
+  try {
+    const res = await fetch(`${studio.url}/api/read?path=${encodeURIComponent(file)}`, { headers: { 'X-Kanvas': '1' } })
+    const meta = await res.json()
+    if (!meta?.ok) return { ok: false, notFound: true, error: meta?.message || meta?.error || ('Not found: ' + file) }
+    try { judul = JSON.parse(meta.text)?.judul || '' } catch {}
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) }
+  }
+
+  const q = new URLSearchParams({ file, format: 'pdf', mode: 'print' })
+  if (artboard) q.set('artboard', artboard)
+  if (artboard_ids) q.set('artboard_ids', JSON.stringify(artboard_ids))
+
+  for (const anggaran of [20000, 60000]) {
+    const workDir = mkdtempSync(join(tmpdir(), 'kanvas-vpdf-'))
+    const profil = join(workDir, 'profile')
+    const pdfPath = join(workDir, 'out.pdf')
+    try {
+      await new Promise((ok, gagal) => execFile(browser, [
+        '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
+        '--no-pdf-header-footer', `--virtual-time-budget=${anggaran}`, `--user-data-dir=${profil}`,
+        `--print-to-pdf=${pdfPath}`, `${studio.url}/render.html?${q}`
+      ], { env: envMinimal(), maxBuffer: 16 * 1024 * 1024, timeout: 150000, windowsHide: true }, (e) => {
+        if (e && !existsSync(pdfPath)) return gagal(e)
+        ok()
+      }))
+      if (existsSync(pdfPath)) {
+        const buf = readFileSync(pdfPath)
+        if (isValidPdfBuf(buf)) {
+          return {
+            ok: true,
+            judul,
+            vectorPdf: true,
+            hasil: [{ id: 'semua', data: 'data:application/pdf;base64,' + buf.toString('base64') }]
+          }
+        }
+      }
+    } catch {
+      // retry with higher budget or fall back cleanly
+    } finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
+  }
+  return { ok: false, error: 'Vector PDF render failed.' }
+}
+
 export async function render(studio, { file, artboard, artboard_ids, mode, format = 'png', skala = 1 }) {
   const browser = cariBrowser()
   if (!browser) return { ok: false, error: 'Chrome or Edge not found. Install Google Chrome or set KANVAS_BROWSER.' }
+  if (format === 'pdf' && mode !== 'qa_only' && process.env.KANVAS_PDF_MODE !== 'raster') {
+    const vec = await renderVectorPdf(studio, { file, artboard, artboard_ids })
+    if (vec.ok || vec.notFound) return vec
+  }
   const q = new URLSearchParams({ file, format, skala: String(skala) })
   if (artboard) q.set('artboard', artboard)
   if (artboard_ids) q.set('artboard_ids', JSON.stringify(artboard_ids))
