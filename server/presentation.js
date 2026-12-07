@@ -45,7 +45,9 @@ function contrastInk(bgHex) {
   if (!rgb) return '#FFFFFF'
   const ch = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
   const lum = 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
-  return lum > 0.35 ? '#0F172A' : '#FFFFFF'
+  const whiteContrast = 1.05 / (lum + 0.05)
+  const darkContrast = (lum + 0.05) / 0.0594
+  return darkContrast > whiteContrast ? '#0F172A' : '#FFFFFF'
 }
 
 export function paginateTableRows(rows = [], { firstPageMax = REPORT_RULES.maxRowsFirstPage, nextPageMax = REPORT_RULES.maxRowsContinuation } = {}) {
@@ -768,6 +770,207 @@ function editorialCard(accent, bg, radius, highlight = false) {
     garis: { tebal: highlight ? 2 : 1, warna: highlight ? tint('#FFFFFF', accent, .42) : tint('#FFFFFF', hexRgb(bg) ? bg : '#E5DED3', .74) } }
 }
 
+const STATUS_TAG_RE = /^\s*(?:\[(CRITICAL|WARNING|WARN|PASS|OK|GOOD|FIXED|OPTIMAL|HIGH|MEDIUM|LOW|ISSUE|RISK|INFO|GAIN|TARGET|STRONG)\]|(CRITICAL|WARNING|WARN|PASS|OK|GOOD|FIXED|OPTIMAL|HIGH|MEDIUM|LOW|ISSUE|RISK|INFO|GAIN|TARGET|STRONG)\s*[:\-–—])\s*(.+)$/i
+
+function normalizeStatusTag(raw) {
+  const s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+  if (!s) return ''
+  if (['CRITICAL', 'FAIL', 'ERROR'].includes(s)) return 'CRITICAL'
+  if (['WARNING', 'WARN'].includes(s)) return 'WARNING'
+  if (['PASS', 'OK'].includes(s)) return 'PASS'
+  return s.slice(0, 14)
+}
+
+function normalizeCardItem(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const title = String(raw.title ?? raw.judul ?? raw.label ?? raw.heading ?? '').trim()
+    const detail = String(raw.detail ?? raw.desc ?? raw.description ?? raw.body ?? raw.subjudul ?? '').trim()
+    const status = normalizeStatusTag(raw.status ?? raw.badge ?? raw.tag ?? raw.severity ?? '')
+    if (title || detail) return { title: title || detail, detail: title ? detail : '', status }
+  }
+  let s = String(raw ?? '').trim()
+  if (!s) return { title: '—', detail: '', status: '' }
+  let status = ''
+  const sm = STATUS_TAG_RE.exec(s)
+  if (sm) {
+    status = normalizeStatusTag(sm[1] || sm[2])
+    s = sm[3].trim()
+  }
+  const sep = /^([^:—–]{3,58}?)\s*(?:—|–|:\s)\s*(.{8,})$/.exec(s)
+  if (sep) return { title: sep[1].trim(), detail: sep[2].trim(), status }
+  return { title: s, detail: '', status }
+}
+
+function statusBadgeStyle(status, accent) {
+  const s = String(status || '').toUpperCase()
+  if (['CRITICAL', 'HIGH', 'RISK', 'ISSUE'].includes(s)) {
+    return { bg: '#FEE2E2', fg: ensureTextContrast('#B91C1C', '#FEE2E2', 4.7) }
+  }
+  if (['WARNING', 'MEDIUM', 'GAP', 'SLOW'].includes(s)) {
+    // Hue ~25° clusters within 32° of crimson so audit slides stay ≤3 accent hue clusters
+    return { bg: '#FEF3C7', fg: ensureTextContrast('#A14807', '#FEF3C7', 4.7) }
+  }
+  if (['PASS', 'GOOD', 'FIXED', 'OPTIMAL', 'GAIN', 'TARGET', 'STRONG'].includes(s)) {
+    return { bg: '#ECFDF5', fg: ensureTextContrast('#047857', '#ECFDF5', 4.7) }
+  }
+  const bg = tint('#FFFFFF', accent, 0.11)
+  return { bg, fg: ensureTextContrast(accent, bg, 4.7) }
+}
+
+function buildStructuredCardRows(rawItems, {
+  innerW,
+  fonts,
+  accent,
+  titleColor,
+  detailColor,
+  dividerColor,
+  marker = '',
+  markerColor = null,
+  titleSize = 24,
+  detailSize = 20,
+  titleWeight = 700
+}) {
+  const items = (Array.isArray(rawItems) && rawItems.length ? rawItems : ['—']).map(normalizeCardItem)
+  const rows = []
+  let naturalH = 0
+  const rowGap = 8
+  const baseBetween = 16
+
+  items.forEach((item, idx) => {
+    const kids = []
+    let itemH = 0
+    if (item.status) {
+      const st = statusBadgeStyle(item.status, accent)
+      const badgeTextSpec = { teks: item.status, font: fonts.mono, ukuran: 18, tebal: 700, kapital: true, spasi: 1.2, lh: 1.15 }
+      const textW = Math.ceil(layoutTeksServer({ ...badgeTextSpec, w: 320 }).lw / 0.86) + 8
+      const pillW = Math.min(Math.round(innerW * 0.44), Math.max(96, textW + 24))
+      const titleW = Math.max(140, innerW - pillW - 12)
+      const titleSpec = { tipe: 'teks', lebar: 'isi', teks: item.title, font: fonts.display, ukuran: titleSize, tebal: titleWeight, warna: titleColor, lh: 1.22 }
+      const pillH = Math.ceil(layoutTeksServer({ ...badgeTextSpec, w: pillW - 24 }).h) + 8
+      const titleH = Math.ceil(layoutTeksServer({ ...titleSpec, w: titleW * 0.94 }).h)
+      kids.push({
+        tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+        tata: { arah: 'baris', jarak: 12, padding: 0, rata: 'tengah' },
+        anak: [
+          {
+            tipe: 'grup', w: pillW, tinggi: 'peluk', fill: st.bg, radius: 6,
+            tata: { arah: 'kolom', jarak: 0, padding: [4, 12, 4, 12], rata: 'tengah' },
+            anak: [{ tipe: 'teks', w: pillW - 24, ...badgeTextSpec, warna: st.fg, rata: 'tengah' }]
+          },
+          titleSpec
+        ]
+      })
+      itemH += Math.max(pillH, titleH)
+    } else if (marker && !item.detail) {
+      const leadSpec = { tipe: 'teks', teks: `${marker}  ${item.title}`, font: fonts.body, ukuran: titleSize, tebal: titleWeight, warna: titleColor, lh: 1.38 }
+      kids.push(leadSpec)
+      itemH += Math.ceil(layoutTeksServer({ ...leadSpec, w: innerW * 0.94 }).h)
+    } else {
+      const leadText = marker ? `${marker}  ${item.title}` : item.title
+      const titleSpec = { tipe: 'teks', teks: leadText, font: item.detail ? fonts.display : fonts.body, ukuran: titleSize, tebal: titleWeight, warna: item.detail ? titleColor : (markerColor || titleColor), lh: 1.24 }
+      kids.push(titleSpec)
+      itemH += Math.ceil(layoutTeksServer({ ...titleSpec, w: innerW * 0.94 }).h)
+    }
+
+    if (item.detail) {
+      const detailSpec = { tipe: 'teks', teks: item.detail, font: fonts.body, ukuran: detailSize, tebal: 400, warna: detailColor, lh: 1.38 }
+      kids.push(detailSpec)
+      itemH += rowGap + Math.ceil(layoutTeksServer({ ...detailSpec, w: innerW * 0.94 }).h)
+    }
+
+    rows.push({
+      tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+      tata: { arah: 'kolom', jarak: rowGap, padding: 0, rata: 'regang' },
+      anak: kids
+    })
+    naturalH += itemH
+    if (idx < items.length - 1) {
+      rows.push({ tipe: 'kotak', lebar: 'isi', h: 1, fill: dividerColor, dekoratif: true })
+      naturalH += 1 + baseBetween * 2
+    }
+  })
+
+  return { rows, naturalH, itemCount: items.length }
+}
+
+function buildProductMockup(pfx, {
+  x, y, maxW, maxH,
+  src,
+  frame = 'browser',
+  aspect = 1.6,
+  dark = false,
+  palette,
+  accent,
+  radius = 14
+}) {
+  const isDevice = frame === 'device'
+  const frameRadius = isDevice ? 28 : Math.max(12, Math.min(18, radius + 2))
+  if (isDevice) {
+    const ratio = Math.max(0.42, Math.min(0.72, Number(aspect) || 0.5))
+    const bezel = 14, topNotch = 28
+    let viewH = maxH - bezel * 2 - topNotch
+    let viewW = Math.round(viewH * ratio)
+    if (viewW > maxW - bezel * 2) {
+      viewW = maxW - bezel * 2
+      viewH = Math.round(viewW / ratio)
+    }
+    const frameW = viewW + bezel * 2
+    const frameH = viewH + bezel * 2 + topNotch
+    const fx = x + Math.round((maxW - frameW) / 2)
+    const fy = y + Math.round((maxH - frameH) / 2)
+    const shellBg = dark ? '#111827' : '#0F172A'
+    const shellBorder = dark ? tint(palette.bg, '#FFFFFF', 0.22) : '#334155'
+    return {
+      id: `${pfx}_mock`, tipe: 'grup', nama: 'Product device mockup',
+      x: fx, y: fy, w: frameW, h: frameH,
+      fill: shellBg, radius: frameRadius, bayangan: true,
+      garis: { tebal: 2, warna: shellBorder },
+      anak: [
+        { tipe: 'kotak', nama: 'Device notch', x: fx + Math.round((frameW - 88) / 2), y: fy + 14, w: 88, h: 12, fill: '#334155', radius: 6, dekoratif: true },
+        { id: `${pfx}_img`, tipe: 'gambar', nama: 'Uploaded product screenshot', x: fx + bezel, y: fy + bezel + topNotch, w: viewW, h: viewH, src, fit: 'cover', radius: 16 }
+      ]
+    }
+  }
+
+  // Framed desktop/SaaS browser mockup
+  const ratio = Math.max(1.15, Math.min(2.05, Number(aspect) || 1.6))
+  const barH = 44, pad = 6
+  let viewW = maxW - pad * 2
+  let viewH = Math.round(viewW / ratio)
+  if (viewH > maxH - barH - pad * 2) {
+    viewH = maxH - barH - pad * 2
+    viewW = Math.round(viewH * ratio)
+  }
+  const frameW = viewW + pad * 2
+  const frameH = viewH + barH + pad * 2
+  const fx = x + Math.round((maxW - frameW) / 2)
+  const fy = y + Math.round((maxH - frameH) / 2)
+  const shellBg = dark ? (palette.surface || '#162036') : '#FFFFFF'
+  const chromeBg = dark ? tint(shellBg, '#FFFFFF', 0.06) : '#F1F5F9'
+  const chromeRule = dark ? tint(shellBg, '#FFFFFF', 0.14) : '#E2E8F0'
+  const shellBorder = dark ? tint(palette.bg, '#FFFFFF', 0.20) : tint('#FFFFFF', hexRgb(palette.bg) ? palette.bg : '#E2E8F0', 0.72)
+  const dotFill = dark ? '#64748B' : '#CBD5E1'
+  const pillFill = dark ? tint(shellBg, '#000000', 0.25) : '#FFFFFF'
+  const pillW = Math.min(340, Math.round(frameW * 0.44))
+  return {
+    id: `${pfx}_mock`, tipe: 'grup', nama: 'Product browser mockup',
+    x: fx, y: fy, w: frameW, h: frameH,
+    fill: shellBg, radius: frameRadius, bayangan: true,
+    garis: { tebal: 1.5, warna: shellBorder },
+    anak: [
+      { tipe: 'kotak', nama: 'Browser chrome top', x: fx + 2, y: fy + 2, w: frameW - 4, h: barH - 2, fill: chromeBg, radius: Math.max(0, frameRadius - 2), dekoratif: true },
+      { tipe: 'kotak', nama: 'Browser chrome seam', x: fx + 2, y: fy + barH - 12, w: frameW - 4, h: 12, fill: chromeBg, radius: 0, dekoratif: true },
+      { tipe: 'kotak', nama: 'Browser accent edge', x: fx + 18, y: fy + 1, w: Math.min(128, Math.round(frameW * 0.18)), h: 3, fill: accent, radius: 2, dekoratif: true },
+      { tipe: 'elips', nama: 'Window dot 1', x: fx + 20, y: fy + 17, w: 11, h: 11, fill: dotFill, dekoratif: true },
+      { tipe: 'elips', nama: 'Window dot 2', x: fx + 38, y: fy + 17, w: 11, h: 11, fill: dotFill, dekoratif: true },
+      { tipe: 'elips', nama: 'Window dot 3', x: fx + 56, y: fy + 17, w: 11, h: 11, fill: dotFill, dekoratif: true },
+      { tipe: 'kotak', nama: 'Browser address bar', x: fx + Math.round((frameW - pillW) / 2), y: fy + 12, w: pillW, h: 22, fill: pillFill, radius: 11, garis: { tebal: 1, warna: chromeRule }, dekoratif: true },
+      { tipe: 'kotak', nama: 'Browser divider', x: fx + 2, y: fy + barH, w: frameW - 4, h: 1, fill: chromeRule, dekoratif: true },
+      { id: `${pfx}_img`, tipe: 'gambar', nama: 'Uploaded product screenshot', x: fx + pad, y: fy + barH + pad, w: viewW, h: viewH, src, fit: 'cover', radius: 6 }
+    ]
+  }
+}
+
 function compactStepper(nodes, { x, y, w, h, palette, fonts, radius }) {
   const gap = 24, pad = 22, spacing = 12
   const cardW = Math.floor((w - gap * (nodes.length - 1)) / nodes.length)
@@ -842,6 +1045,7 @@ export function buildPresentationDoc({
   slides = [],
   style = '',
   gaya = '', tema = '',
+  accent: accentOverride = '',
   brand = null,
   ukuran = 'slide',
   preset = '',
@@ -867,6 +1071,9 @@ export function buildPresentationDoc({
   const ad = buildArtDirection({ brief: `${judul} ${subtitle} presentation deck`, style: hint || DECK_THEMES[tema]?.lens, format: ukuran, w: W, h: H, brand })
   const themeId = tema || (Object.hasOwn(DECK_THEMES, hint) ? hint : themeForLens(ad.direction))
   const theme = DECK_THEMES[themeId]
+  const accentRgb = accentOverride ? hexRgb(accentOverride) : null
+  const customAccent = accentRgb ? '#' + accentRgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase() : null
+  const effectiveTheme = customAccent ? { ...theme, accent: customAccent } : theme
   const fonts = brand?.fonts ? ad.fonts[0] : { display: theme.display, body: 'Arial', mono: 'Consolas' }
   const radius = brand?.style?.radius ?? (ad.direction === 'brutalism' ? 0 : ad.direction === 'swiss-editorial' || ad.direction === 'luxury-minimalism' ? 4 : 14)
   const strokeW = brand?.style?.strokeWidth ?? (ad.direction === 'brutalism' ? 3.5 : 1)
@@ -882,9 +1089,10 @@ export function buildPresentationDoc({
     const visual = chooseVisualType(sl)
     const type = chartTypes.has(visual) ? 'chart' : visual
     const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (type === 'showcase' && Boolean(sl.imageSrc)) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
-    const palette = brand?.colors && !tema ? ad.palette : pagePalette(theme, dark)
+    const basePalette = brand?.colors && !tema ? ad.palette : pagePalette(effectiveTheme, dark)
+    const palette = customAccent ? { ...basePalette, accent: customAccent } : basePalette
     const accent = palette.accent, rule = palette.rule || palette.muted
-    const inkAccent = ensureTextContrast(accent, palette.surface || palette.bg)
+    const inkAccent = ensureTextContrast(ensureTextContrast(accent, palette.surface || palette.bg, 4.7), palette.bg, 4.7)
     const vizTheme = { ...palette, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
     const branded = brand?.colors && !tema
     const cinematic = dark && (!branded || contrastInk(palette.bg) === '#FFFFFF')
@@ -900,8 +1108,10 @@ export function buildPresentationDoc({
     if (cinematic) {
       const d = Math.round(H * .76)
       const hasPhoto = type === 'cover' && sl.imageSrc
-      const w = hasPhoto ? Math.round(W * .35) : d
-      els.push({ tipe: 'elips', nama: 'Ambient glow', x: hasPhoto ? Math.round(W * .12) : W - mx - d, y: Math.round(H * .12), w, h: d, fill: accent, opacity: .09, dekoratif: true })
+      const hasMockup = hasPhoto && ['browser', 'device'].includes(sl.imageFrame)
+      const w = hasMockup ? Math.round(W * .48) : (hasPhoto ? Math.round(W * .35) : d)
+      const gx = hasMockup ? Math.round(W * .46) : (hasPhoto ? Math.round(W * .12) : W - mx - d)
+      els.push({ tipe: 'elips', nama: 'Ambient glow', x: gx, y: Math.round(H * .12), w, h: d, fill: accent, opacity: .09, dekoratif: true })
     }
 
     const pushHeader = () => {
@@ -916,37 +1126,81 @@ export function buildPresentationDoc({
 
     if (type === 'cover' || type === 'divider') {
       const photo = type === 'cover' && sl.imageSrc
+      const mockupFrame = photo && ['browser', 'device'].includes(sl.imageFrame) ? sl.imageFrame : null
       const edge = Math.round(W * .48)
-      const copyW = photo ? edge - mx - 54 : Math.round(cw * .73)
-      if (photo) {
-        els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed cover photo', x: edge, y: 0, w: W - edge, h: H, src: photo, fit: 'cover', radius: 0, dekoratif: true })
+      const copyW = mockupFrame ? Math.round(cw * .43) : (photo ? edge - mx - 54 : Math.round(cw * .73))
+      if (mockupFrame) {
+        const slotX = mx + copyW + 56, slotW = W - mx - slotX
+        const aspect = Number(sl.imageAspect) || (sl.imageWidth && sl.imageHeight ? Number(sl.imageWidth) / Number(sl.imageHeight) : (mockupFrame === 'device' ? 0.5 : 1.6))
+        els.push(buildProductMockup(pfx, {
+          x: slotX, y: my + 24, maxW: slotW, maxH: H - my * 2 - 48,
+          src: photo, frame: mockupFrame, aspect, dark: true, palette, accent, radius
+        }))
+        if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my, w: 88, h: 88, src: logoSrc, fit: 'contain' })
+        const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
+        const stackTop = logoSrc ? my + 120 : my + 32
+        const stackBottom = meta ? H - my - 104 : H - my - 32
+        const coverKids = []
+        if (sl.eyebrow) coverKids.push({ id: `${pfx}_ey`, tipe: 'teks', teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
+        coverKids.push({ id: `${pfx}_t`, tipe: 'teks', teks: String(sl.heading || judul), font: fonts.display, ukuran: 72, tebal: 800, warna: palette.text, lh: 1.06, spasi: -2 })
+        coverKids.push({ tipe: 'kotak', lebar: 'tetap', w: 84, h: 4, fill: accent, radius: 2, dekoratif: true })
+        if (sl.body || subtitle) coverKids.push({ id: `${pfx}_sub`, tipe: 'teks', teks: String(sl.body || subtitle), font: fonts.body, ukuran: 26, tebal: 400, warna: palette.muted, lh: 1.45 })
+        els.push({
+          id: `${pfx}_copy`, tipe: 'grup', nama: 'Cover Copy', x: mx, y: stackTop, w: copyW, h: Math.max(320, stackBottom - stackTop),
+          fill: null, tata: { arah: 'kolom', jarak: 24, padding: 0, rata: 'regang', sebar: 'tengah' },
+          anak: coverKids
+        })
+        if (meta) {
+          els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: copyW, h: 1, fill: rule, radius: 0 })
+          els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: copyW, teks: meta, font: fonts.mono, ukuran: 20, tebal: 600, warna: palette.muted, lh: 1.2 })
+        }
       } else {
-        const markW = Math.round(cw * .19), markH = Math.round(H * .57)
-        els.push({ tipe: 'path', nama: 'Section mark', x: W - mx - markW, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
-      }
-      if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my, w: 88, h: 88, src: logoSrc, fit: 'contain' })
-      if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: copyW, teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
-      els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.28), w: copyW, teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
-      if (sl.body || subtitle) {
-        els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.min(copyW, Math.round(cw * .65)), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
-      }
-      const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
-      if (meta) {
-        els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: photo ? copyW : cw, h: 1, fill: rule, radius: 0 })
-        els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: photo ? copyW : cw, teks: meta, font: fonts.mono, ukuran: 20, tebal: 600, warna: palette.muted, lh: 1.2 })
+        if (photo) {
+          els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed cover photo', x: edge, y: 0, w: W - edge, h: H, src: photo, fit: 'cover', radius: 0, dekoratif: true })
+        } else {
+          const markW = Math.round(cw * .19), markH = Math.round(H * .57)
+          els.push({ tipe: 'path', nama: 'Section mark', x: W - mx - markW, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
+        }
+        if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my, w: 88, h: 88, src: logoSrc, fit: 'contain' })
+        if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: copyW, teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
+        els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.28), w: copyW, teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
+        if (sl.body || subtitle) {
+          els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.min(copyW, Math.round(cw * .65)), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
+        }
+        const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
+        if (meta) {
+          els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: photo ? copyW : cw, h: 1, fill: rule, radius: 0 })
+          els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: photo ? copyW : cw, teks: meta, font: fonts.mono, ukuran: 20, tebal: 600, warna: palette.muted, lh: 1.2 })
+        }
       }
     } else if (type === 'bento' || (type === 'stats' && sl.metrics?.length === 4)) {
       pushHeader()
-      const gap = 24, w = Math.floor((cw - gap) / 2), h = Math.floor((bodyH - gap - (sl.body ? 100 : 20)) / 2)
+      const gap = 24
       const cards = sl.cards || sl.metrics || []
       if (!cards.length || cards.length > 4) throw new Error('A bento slide needs 1–4 cards or metrics.')
-      cards.forEach((c, i) => {
-        const x = mx + i % 2 * (w + gap), y = bodyTop + Math.floor(i / 2) * (h + gap)
-        els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x, y, w, h, ...editorialCard(accent, palette.bg, radius, i === 0),
-          tata: { arah: 'kolom', jarak: 10, padding: 28, rata: 'regang', sebar: 'tengah' },
-          anak: [cardLabel(i), ...[[c.value, 58], [c.title || c.label, 30], [c.detail || c.body, 21]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 28 ? fonts.display : fonts.body, ukuran: size, tebal: size > 28 ? 700 : 400, warna: cardInk, lh: 1.2 }))] })
-        if (i === 0) els.push({ tipe: 'kotak', nama: 'Bento accent', x: x + 28, y: y + 1, w: Math.round(w * .32), h: 4, fill: accent, dekoratif: true })
-      })
+      if (cards.length === 3) {
+        const w = Math.floor((cw - gap * 2) / 3)
+        const availH = bodyH - (sl.body ? 100 : 28)
+        const h = Math.min(availH, 460)
+        const baseY = bodyTop + Math.round((availH - h) * 0.36)
+        cards.forEach((c, i) => {
+          const x = mx + i * (w + gap), y = baseY
+          els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x, y, w, h, ...editorialCard(accent, palette.bg, radius, i === 0),
+            tata: { arah: 'kolom', jarak: 12, padding: 28, rata: 'regang', sebar: 'tengah' },
+            anak: [cardLabel(i), ...[[c.value, 54], [c.title || c.label, 28], [c.detail || c.body, 20]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 26 ? fonts.display : fonts.body, ukuran: size, tebal: size > 26 ? 700 : 400, warna: size <= 22 ? ensureTextContrast(palette.muted, '#FFFFFF', 4.7) : cardInk, lh: 1.25 }))] })
+          if (i === 0) els.push({ tipe: 'kotak', nama: 'Bento accent', x: x + 28, y: y + 1, w: Math.round(w * .32), h: 4, fill: accent, dekoratif: true })
+        })
+      } else {
+        const w = Math.floor((cw - gap) / 2), h = Math.floor((bodyH - gap - (sl.body ? 100 : 20)) / 2)
+        const yOffset = cards.length <= 2 ? Math.round((bodyH - h - (sl.body ? 96 : 20)) * 0.32) : 0
+        cards.forEach((c, i) => {
+          const x = mx + i % 2 * (w + gap), y = bodyTop + yOffset + Math.floor(i / 2) * (h + gap)
+          els.push({ tipe: 'grup', nama: `Bento ${i + 1}`, x, y, w, h, ...editorialCard(accent, palette.bg, radius, i === 0),
+            tata: { arah: 'kolom', jarak: 12, padding: 28, rata: 'regang', sebar: 'tengah' },
+            anak: [cardLabel(i), ...[[c.value, 58], [c.title || c.label, 30], [c.detail || c.body, 21]].filter(([s]) => s != null && s !== '').map(([s, size]) => ({ tipe: 'teks', teks: String(s), font: size > 28 ? fonts.display : fonts.body, ukuran: size, tebal: size > 28 ? 700 : 400, warna: cardInk, lh: 1.2 }))] })
+          if (i === 0) els.push({ tipe: 'kotak', nama: 'Bento accent', x: x + 28, y: y + 1, w: Math.round(w * .32), h: 4, fill: accent, dekoratif: true })
+        })
+      }
       if (sl.body) els.push({ tipe: 'teks', x: mx, y: bodyBottom - 76, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, warna: palette.text })
     } else if (type === 'stats') {
       pushHeader()
@@ -1002,91 +1256,237 @@ export function buildPresentationDoc({
       else els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', ...box }, { abBg: palette.bg, brand }))
     } else if (type === 'spotlight') {
       pushHeader()
-      const leftW = Math.round(cw * 0.42), gap = 48, rightX = mx + leftW + gap, rightW = cw - leftW - gap
+      const leftW = Math.round(cw * 0.40), gap = 40, rightX = mx + leftW + gap, rightW = cw - leftW - gap
+      const maxCardH = bodyH - 36
       const statVal = String(sl.stat ?? sl.value ?? sl.metrics?.[0]?.value ?? '—')
       const statLbl = String(sl.statLabel ?? sl.label ?? sl.metrics?.[0]?.label ?? sl.eyebrow ?? 'KEY METRIC')
+      const statDetail = String(sl.statDetail ?? sl.statSub ?? sl.metrics?.[0]?.detail ?? '').trim()
+      const statSize = statVal.length > 7 ? 84 : statVal.length > 4 ? 104 : 118
+      const pad = 36
+      const leftInnerW = leftW - pad * 2, rightInnerW = rightW - pad * 2
+      const cardMuted = ensureTextContrast(palette.muted, '#FFFFFF', 4.7)
+      const cardDivider = tint('#FFFFFF', hexRgb(palette.bg) ? palette.bg : '#E2E8F0', 0.85)
+      const bulletList = (Array.isArray(sl.bullets) ? sl.bullets : Array.isArray(sl.items) ? sl.items : []).slice(0, 4)
+
+      const leftKids = [
+        { tipe: 'kotak', lebar: 'tetap', w: 72, h: 5, fill: accent, radius: 2, dekoratif: true },
+        { tipe: 'teks', teks: statVal, font: fonts.display, ukuran: statSize, tebal: 800, warna: inkAccent, lh: 1.06, spasi: -2 },
+        { tipe: 'teks', teks: statLbl, font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 1.8, warna: palette.muted, lh: 1.3 },
+        ...(statDetail ? [{ tipe: 'teks', teks: statDetail, font: fonts.body, ukuran: 20, tebal: 400, warna: palette.muted, lh: 1.4 }] : [])
+      ]
+      const leftNatH = pad * 2 + 5 + 24 * (leftKids.length - 1)
+        + Math.ceil(layoutTeksServer({ teks: statVal, font: fonts.display, ukuran: statSize, tebal: 800, lh: 1.06, w: leftInnerW * 0.94 }).h)
+        + Math.ceil(layoutTeksServer({ teks: statLbl, font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 1.8, lh: 1.3, w: leftInnerW * 0.94 }).h)
+        + (statDetail ? Math.ceil(layoutTeksServer({ teks: statDetail, font: fonts.body, ukuran: 20, lh: 1.4, w: leftInnerW * 0.94 }).h) : 0)
+
+      const rightHeaderKids = []
+      let rightHeaderH = 0
+      if (sl.body) {
+        const bodySpec = { tipe: 'teks', teks: String(sl.body), font: fonts.display, ukuran: bulletList.length >= 3 ? 28 : 30, tebal: 700, warna: cardInk, lh: 1.28 }
+        rightHeaderKids.push(bodySpec)
+        rightHeaderH += Math.ceil(layoutTeksServer({ ...bodySpec, w: rightInnerW * 0.94 }).h)
+        if (bulletList.length) {
+          rightHeaderKids.push({ tipe: 'kotak', lebar: 'isi', h: 2, fill: tint('#FFFFFF', accent, 0.35), dekoratif: true })
+          rightHeaderH += 16 + 2
+        }
+      }
+      const built = bulletList.length
+        ? buildStructuredCardRows(bulletList, {
+            innerW: rightInnerW, fonts, accent,
+            titleColor: cardInk, detailColor: cardMuted, dividerColor: cardDivider,
+            marker: '→', markerColor: cardAccent,
+            titleSize: bulletList.length >= 4 ? 22 : 24,
+            detailSize: bulletList.length >= 4 ? 19 : 20,
+            titleWeight: 700
+          })
+        : { rows: [], naturalH: 0, itemCount: 0 }
+
+      const rightNatH = pad * 2 + rightHeaderH + (rightHeaderH && built.naturalH ? 24 : 0) + built.naturalH
+      const cardH = Math.min(maxCardH, Math.max(Math.round(maxCardH * 0.58), Math.ceil(Math.max(leftNatH, rightNatH) + 48)))
+      const cardY = bodyTop + 16 + Math.round((maxCardH - cardH) * 0.36)
+
       els.push({
-        id: `${pfx}_sp_l`, tipe: 'grup', nama: 'Spotlight Stat', x: mx, y: bodyTop + 16, w: leftW, h: bodyH - 36,
+        id: `${pfx}_sp_l`, tipe: 'grup', nama: 'Spotlight Stat', x: mx, y: cardY, w: leftW, h: cardH,
         fill: palette.surface, radius, garis: { tebal: strokeW, warna: rule },
-        tata: { arah: 'kolom', jarak: 22, padding: 40, rata: 'regang', sebar: 'tengah' },
-        anak: [
-          { tipe: 'kotak', w: 72, h: 5, fill: accent, radius: 2, dekoratif: true },
-          { tipe: 'teks', teks: statVal, font: fonts.display, ukuran: 118, tebal: 800, warna: inkAccent, lh: 1.08, spasi: -2 },
-          { tipe: 'teks', teks: statLbl, font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 1.8, warna: palette.muted, lh: 1.3 }
-        ]
+        tata: { arah: 'kolom', jarak: 24, padding: pad, rata: 'regang', sebar: 'tengah' },
+        anak: leftKids
       })
-      const rightKids = []
-      if (sl.body) rightKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.display, ukuran: 32, tebal: 700, warna: cardInk, lh: 1.28 })
-      for (const b of (sl.bullets || []).slice(0, 4)) {
-        rightKids.push({ tipe: 'teks', teks: `→  ${b}`, font: fonts.body, ukuran: 23, tebal: 500, warna: ensureTextContrast(palette.muted, '#FFFFFF'), lh: 1.42 })
+
+      const rightAnak = []
+      if (rightHeaderKids.length) {
+        rightAnak.push({
+          tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+          tata: { arah: 'kolom', jarak: 16, padding: 0, rata: 'regang' },
+          anak: rightHeaderKids
+        })
+      }
+      if (built.rows.length) {
+        rightAnak.push({
+          tipe: 'grup', lebar: 'isi', tinggi: 'isi', fill: null,
+          tata: { arah: 'kolom', jarak: 16, padding: [0, 0, 8, 0], rata: 'regang', sebar: built.itemCount >= 2 ? 'antara' : 'tengah' },
+          anak: built.rows
+        })
       }
       els.push({
-        id: `${pfx}_sp_r`, tipe: 'grup', nama: 'Spotlight Context', x: rightX, y: bodyTop + 16, w: rightW, h: bodyH - 36,
+        id: `${pfx}_sp_r`, tipe: 'grup', nama: 'Spotlight Context', x: rightX, y: cardY, w: rightW, h: cardH,
         ...editorialCard(accent, palette.bg, radius, true),
-        tata: { arah: 'kolom', jarak: 20, padding: 40, rata: 'regang', sebar: 'tengah' },
-        anak: rightKids.length ? rightKids : [{ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.body, ukuran: 26, warna: cardInk }]
+        tata: { arah: 'kolom', jarak: 24, padding: [pad, pad, Math.max(16, pad - 8), pad], rata: 'regang', ...(built.rows.length ? {} : { sebar: 'tengah' }) },
+        anak: rightAnak.length ? rightAnak : [{ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.body, ukuran: 26, warna: cardInk }]
       })
     } else if (type === 'comparison') {
       pushHeader()
-      const gap = 32, colW = Math.floor((cw - gap) / 2), colH = bodyH - (sl.body ? 104 : 36)
+      const gap = 32, colW = Math.floor((cw - gap) / 2), maxColH = bodyH - (sl.body ? 104 : 36)
+      const pad = 36, innerW = colW - pad * 2
       const leftTitle = String(sl.leftTitle || 'Sebelumnya')
       const rightTitle = String(sl.rightTitle || 'Sesudah Upgrade')
       const leftItems = (Array.isArray(sl.leftItems) ? sl.leftItems : (sl.bullets || []).slice(0, 3)).slice(0, 5)
       const rightItems = (Array.isArray(sl.rightItems) ? sl.rightItems : (sl.bullets || []).slice(3, 6)).slice(0, 5)
+      const dense = Math.max(leftItems.length, rightItems.length) >= 4
+      const leftTitleInk = ensureTextContrast(palette.text, palette.surface || palette.bg, 4.7)
+      const leftDetailInk = ensureTextContrast(palette.muted, palette.surface || palette.bg, 4.7)
+      const rightDetailInk = ensureTextContrast(palette.muted, '#FFFFFF', 4.7)
+      const cardDivider = tint('#FFFFFF', hexRgb(palette.bg) ? palette.bg : '#E2E8F0', 0.85)
+
+      const leftBuilt = buildStructuredCardRows(leftItems, {
+        innerW, fonts, accent,
+        titleColor: leftTitleInk, detailColor: leftDetailInk, dividerColor: rule,
+        marker: '—', markerColor: leftDetailInk,
+        titleSize: dense ? 22 : 24, detailSize: dense ? 19 : 20, titleWeight: 600
+      })
+      const rightBuilt = buildStructuredCardRows(rightItems, {
+        innerW, fonts, accent,
+        titleColor: cardInk, detailColor: rightDetailInk, dividerColor: cardDivider,
+        marker: '✓', markerColor: cardAccent,
+        titleSize: dense ? 22 : 24, detailSize: dense ? 19 : 20, titleWeight: 700
+      })
+
+      const hdrH = 22 + 12 + 3
+      const leftNatH = pad * 2 + hdrH + 24 + leftBuilt.naturalH
+      const rightNatH = pad * 2 + hdrH + 24 + rightBuilt.naturalH
+      const cardH = Math.min(maxColH, Math.max(Math.round(maxColH * 0.56), Math.ceil(Math.max(leftNatH, rightNatH) + 48)))
+      const cardY = bodyTop + 16 + Math.round((maxColH - cardH) * 0.36)
+
       els.push({
-        id: `${pfx}_cmp_l`, tipe: 'grup', nama: 'Comparison Left', x: mx, y: bodyTop + 16, w: colW, h: colH,
+        id: `${pfx}_cmp_l`, tipe: 'grup', nama: 'Comparison Left', x: mx, y: cardY, w: colW, h: cardH,
         fill: palette.surface, radius, garis: { tebal: strokeW, warna: rule },
-        tata: { arah: 'kolom', jarak: 16, padding: 34, rata: 'regang' },
+        tata: { arah: 'kolom', jarak: 24, padding: [pad, pad, Math.max(16, pad - 8), pad], rata: 'regang' },
         anak: [
-          { tipe: 'teks', teks: '01  ·  ' + leftTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: palette.muted, lh: 1.2 },
-          { tipe: 'kotak', lebar: 'isi', h: 1, fill: rule, dekoratif: true },
-          ...(leftItems.length ? leftItems : ['—']).map(it => ({ tipe: 'teks', teks: `—  ${it}`, font: fonts.body, ukuran: 23, tebal: 400, warna: palette.muted, lh: 1.4 }))
+          {
+            tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+            tata: { arah: 'kolom', jarak: 12, padding: 0, rata: 'regang' },
+            anak: [
+              { tipe: 'teks', teks: '01  ·  ' + leftTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: leftDetailInk, lh: 1.2 },
+              { tipe: 'kotak', lebar: 'isi', h: 1, fill: rule, dekoratif: true }
+            ]
+          },
+          {
+            tipe: 'grup', lebar: 'isi', tinggi: 'isi', fill: null,
+            tata: { arah: 'kolom', jarak: 16, padding: [0, 0, 8, 0], rata: 'regang', sebar: leftBuilt.itemCount >= 2 ? 'antara' : 'tengah' },
+            anak: leftBuilt.rows
+          }
         ]
       })
       els.push({
-        id: `${pfx}_cmp_r`, tipe: 'grup', nama: 'Comparison Right', x: mx + colW + gap, y: bodyTop + 16, w: colW, h: colH,
+        id: `${pfx}_cmp_r`, tipe: 'grup', nama: 'Comparison Right', x: mx + colW + gap, y: cardY, w: colW, h: cardH,
         ...editorialCard(accent, palette.bg, radius, true),
-        tata: { arah: 'kolom', jarak: 16, padding: 34, rata: 'regang' },
+        tata: { arah: 'kolom', jarak: 24, padding: [pad, pad, Math.max(16, pad - 8), pad], rata: 'regang' },
         anak: [
-          { tipe: 'teks', teks: '02  ·  ' + rightTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: cardAccent, lh: 1.2 },
-          { tipe: 'kotak', lebar: 'isi', h: 3, fill: accent, dekoratif: true },
-          ...(rightItems.length ? rightItems : ['—']).map(it => ({ tipe: 'teks', teks: `✓  ${it}`, font: fonts.body, ukuran: 23, tebal: 600, warna: cardInk, lh: 1.4 }))
+          {
+            tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+            tata: { arah: 'kolom', jarak: 12, padding: 0, rata: 'regang' },
+            anak: [
+              { tipe: 'teks', teks: '02  ·  ' + rightTitle.toUpperCase(), font: fonts.mono, ukuran: 18, tebal: 700, spasi: 1.6, warna: cardAccent, lh: 1.2 },
+              { tipe: 'kotak', lebar: 'isi', h: 3, fill: accent, dekoratif: true }
+            ]
+          },
+          {
+            tipe: 'grup', lebar: 'isi', tinggi: 'isi', fill: null,
+            tata: { arah: 'kolom', jarak: 16, padding: [0, 0, 8, 0], rata: 'regang', sebar: rightBuilt.itemCount >= 2 ? 'antara' : 'tengah' },
+            anak: rightBuilt.rows
+          }
         ]
       })
       if (sl.body) els.push({ tipe: 'teks', x: mx, y: bodyBottom - 68, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, warna: palette.muted, lh: 1.35 })
     } else if (type === 'showcase' && sl.imageSrc) {
-      // Dramatic full-bleed asymmetric keynote showcase: edge-to-edge hero visual on right + dark editorial story column on left
-      const splitX = Math.round(W * 0.46)
-      els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed showcase visual', x: splitX, y: 0, w: W - splitX, h: H, src: sl.imageSrc, fit: 'cover', radius: 0, dekoratif: true })
+      const mockupFrame = ['browser', 'device'].includes(sl.imageFrame) ? sl.imageFrame : null
+      const splitX = Math.round(W * (mockupFrame ? 0.44 : 0.46))
       const copyW = splitX - mx - 56
+      if (mockupFrame) {
+        const aspect = Number(sl.imageAspect) || (sl.imageWidth && sl.imageHeight ? Number(sl.imageWidth) / Number(sl.imageHeight) : (mockupFrame === 'device' ? 0.5 : 1.6))
+        els.push(buildProductMockup(pfx, {
+          x: splitX, y: my + 24, maxW: W - mx - splitX, maxH: H - my * 2 - 48,
+          src: sl.imageSrc, frame: mockupFrame, aspect, dark: true, palette, accent, radius
+        }))
+      } else {
+        els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed showcase visual', x: splitX, y: 0, w: W - splitX, h: H, src: sl.imageSrc, fit: 'cover', radius: 0, dekoratif: true })
+      }
       const stack = []
       if (sl.eyebrow) stack.push({ tipe: 'teks', teks: String(sl.eyebrow), font: fonts.mono, ukuran: 18, tebal: 700, kapital: true, spasi: 2.5, warna: accent, lh: 1.2 })
-      stack.push({ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.display, ukuran: 60, tebal: 800, warna: palette.text, lh: 1.06, spasi: -1.5 })
-      stack.push({ tipe: 'kotak', w: 88, h: 4, fill: accent, radius: 0, dekoratif: true })
-      if (sl.body) stack.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 26, tebal: 400, warna: palette.muted, lh: 1.45 })
-      for (const b of (sl.bullets || []).slice(0, 4)) {
-        stack.push({ tipe: 'teks', teks: `•  ${b}`, font: fonts.body, ukuran: 22, tebal: 500, warna: palette.text, lh: 1.4 })
+      stack.push({ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.display, ukuran: mockupFrame ? 52 : 60, tebal: 800, warna: palette.text, lh: 1.08, spasi: -1.5 })
+      stack.push({ tipe: 'kotak', lebar: 'tetap', w: 88, h: 4, fill: accent, radius: 0, dekoratif: true })
+      if (sl.body) stack.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 24, tebal: 400, warna: palette.muted, lh: 1.45 })
+      const shBullets = (sl.bullets || []).slice(0, 4)
+      if (shBullets.some(b => (b && typeof b === 'object') || STATUS_TAG_RE.test(String(b || '')))) {
+        const shRows = buildStructuredCardRows(shBullets, {
+          innerW: copyW, fonts, accent,
+          titleColor: palette.text, detailColor: palette.muted, dividerColor: rule,
+          marker: '•', markerColor: inkAccent,
+          titleSize: 22, detailSize: 19, titleWeight: 700
+        })
+        stack.push({
+          tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+          tata: { arah: 'kolom', jarak: 12, padding: 0, rata: 'regang' },
+          anak: shRows.rows
+        })
+      } else {
+        for (const b of shBullets) {
+          const item = normalizeCardItem(b)
+          stack.push({ tipe: 'teks', teks: item.detail ? `•  ${item.title} — ${item.detail}` : `•  ${item.title}`, font: fonts.body, ukuran: 22, tebal: 500, warna: palette.text, lh: 1.4 })
+        }
       }
       els.push({
         id: `${pfx}_sh_l`, tipe: 'grup', nama: 'Showcase Story', x: mx, y: my + 32, w: copyW, h: H - my * 2 - 96, fill: null,
-        tata: { arah: 'kolom', jarak: 22, padding: 0, rata: 'regang', sebar: 'tengah' },
+        tata: { arah: 'kolom', jarak: 20, padding: 0, rata: 'regang', sebar: 'tengah' },
         anak: stack
       })
     } else if (type === 'split') {
       pushHeader()
-      const leftW = Math.round(cw * (sl.imageSrc ? .43 : .54)), gap = sl.imageSrc ? 76 : 48
+      const mockupFrame = sl.imageSrc && ['browser', 'device'].includes(sl.imageFrame) ? sl.imageFrame : null
+      const leftW = Math.round(cw * (mockupFrame ? .41 : sl.imageSrc ? .43 : .54)), gap = mockupFrame ? 56 : (sl.imageSrc ? 76 : 48)
       const rightX = mx + leftW + gap, rightW = cw - leftW - gap
       const leftKids = []
-      if (sl.body) leftKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 28, tebal: 400, warna: palette.text, lh: 1.45 })
-      for (const b of (sl.bullets || []).slice(0, 5)) {
-        leftKids.push({ tipe: 'teks', teks: `•  ${b}`, font: fonts.body, ukuran: 24, tebal: 500, warna: palette.muted, lh: 1.4 })
+      if (sl.body) leftKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 26, tebal: 400, warna: palette.text, lh: 1.45 })
+      const spBullets = (sl.bullets || []).slice(0, 5)
+      if (spBullets.some(b => (b && typeof b === 'object') || STATUS_TAG_RE.test(String(b || '')))) {
+        const spRows = buildStructuredCardRows(spBullets.slice(0, 4), {
+          innerW: leftW, fonts, accent,
+          titleColor: palette.text, detailColor: palette.muted, dividerColor: rule,
+          marker: '•', markerColor: inkAccent,
+          titleSize: 22, detailSize: 19, titleWeight: 700
+        })
+        leftKids.push({
+          tipe: 'grup', lebar: 'isi', tinggi: 'peluk', fill: null,
+          tata: { arah: 'kolom', jarak: 12, padding: 0, rata: 'regang' },
+          anak: spRows.rows
+        })
+      } else {
+        for (const b of spBullets) {
+          const item = normalizeCardItem(b)
+          leftKids.push({ tipe: 'teks', teks: item.detail ? `•  ${item.title} — ${item.detail}` : `•  ${item.title}`, font: fonts.body, ukuran: 24, tebal: 500, warna: palette.muted, lh: 1.4 })
+        }
       }
       els.push({
         id: `${pfx}_l`, tipe: 'grup', x: mx, y: bodyTop + 16, w: leftW, ...(sl.imageSrc ? { h: bodyH - 36 } : { tinggi: 'peluk' }), fill: null,
         tata: { arah: 'kolom', jarak: 20, padding: 0, rata: 'regang', ...(sl.imageSrc ? { sebar: 'tengah' } : {}) },
         anak: leftKids.length ? leftKids : [{ tipe: 'teks', teks: '', font: fonts.body, ukuran: 24, warna: palette.text }]
       })
-      if (sl.imageSrc) {
+      if (mockupFrame) {
+        const aspect = Number(sl.imageAspect) || (sl.imageWidth && sl.imageHeight ? Number(sl.imageWidth) / Number(sl.imageHeight) : (mockupFrame === 'device' ? 0.5 : 1.6))
+        els.push(buildProductMockup(pfx, {
+          x: rightX, y: bodyTop + 12, maxW: rightW, maxH: bodyH - 28,
+          src: sl.imageSrc, frame: mockupFrame, aspect, dark: false, palette, accent, radius
+        }))
+      } else if (sl.imageSrc) {
         const y = bodyTop + 16, h = bodyH - 36, pad = 16
         els.push({ tipe: 'kotak', nama: 'Editorial photo frame', x: rightX, y, w: rightW, h, ...editorialCard(accent, palette.bg, radius, true), dekoratif: true },
           { id: `${pfx}_img`, tipe: 'gambar', x: rightX + pad, y: y + pad, w: rightW - pad * 2, h: h - pad * 2, src: sl.imageSrc, fit: 'cover', radius: Math.max(0, radius - pad) },
@@ -1173,7 +1573,10 @@ export function buildPresentationDoc({
     })
   })
 
-  const docTokens = mergeTokens(TOKEN_PRESETS[themeId] || TOKEN_PRESETS['studio-light'])
+  const docTokens = mergeTokens(
+    TOKEN_PRESETS[themeId] || TOKEN_PRESETS['studio-light'],
+    customAccent ? { colors: { accent: customAccent, accentInk: contrastInk(customAccent) } } : null
+  )
   const doc = normalisasi({ versi: 1, judul, tema: themeId, tokens: docTokens, ...(brand ? { brand: brand.id } : {}), artboards })
   fitDeckText(doc)
   return { doc, tema: themeId, direction: ad.direction, slideCount: artboards.length }

@@ -3,6 +3,16 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.7.1]
+
+- Presentations: structured `comparison` and `spotlight` cards with `CRITICAL`/`WARNING`/`PASS` status badges, bold titles, 1-line supporting detail, hairline dividers, and content-fitted `sebar: 'antara'` layout eliminating empty bottom whitespace with 0 overlaps.
+- Presentations: native framed browser (`imageFrame: 'browser'`) and mobile device (`imageFrame: 'device'`) mockups for `cover`, `split`, and `showcase` slides.
+- Tokens & Accent: optional `accent` override on `kanvas_presentation` / `buildPresentationDoc` sets `$color.accent` + contrast-safe `accentInk` with WCAG AA checks on dark/light surfaces, and `restyleDeckTheme` cleanly swaps custom extracted accents during 1-click Vibe Switching.
+
+## [0.7.0]
+
+- Infinite Canvas v1.0, Scene Graph v2 Design Tokens (`server/tokens.js`), Vector Text PDF export, and Presentation Upgrade Engine (`spotlight`, `comparison`, full-bleed `showcase`, 1-click `restyleDeckTheme`).
+
 ## [0.6.1]
 
 - Presentations: full-bleed right-column cover photos, cinematic dark gradients, and a dedicated closing CTA. Split photos have a framed treatment with vertically balanced copy.

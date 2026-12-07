@@ -374,6 +374,7 @@ const ALAT = [
       judul: { type: 'string' },
       subtitle: { type: 'string' }, author: { type: 'string' }, date: { type: 'string' },
       style: { type: 'string' }, gaya: { type: 'string' }, tema: { type: 'string' },
+      accent: { type: 'string' },
       brand: { type: 'string', description: '"none" skips default' },
       ukuran: { type: 'string', enum: ['slide', 'slide-16x9', 'slide-4x3'] },
       slides: { type: 'array', items: { type: 'object' }, description: '{type:cover|agenda|narrative|divider|split|bento|stats|chart|table|timeline|quote|closing,heading?,body?,bullets?,cards?,metrics?,chart?,table?,nodes?,notes?}' }

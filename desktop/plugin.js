@@ -825,6 +825,8 @@ function restyleDeckTheme(doc, presetId) {
   }
 
   const prevTema = doc.tema || null
+  const prevAccent = normHexToken(doc.tokens?.colors?.accent)
+  const matchesAccent = hx => Boolean(hx) && (isAccentLikeHex(hx) || (prevAccent && hx === prevAccent))
   // Always update doc.tokens (and doc.tema if present)
   doc.tokens = mergeTokens(presetObj)
   if (prevTema || (doc.artboards?.length > 1 && tokenRefs === 0)) doc.tema = presetId
@@ -872,7 +874,7 @@ function restyleDeckTheme(doc, presetId) {
         if (typeof el.fill === 'string' && !isTokenRef(el.fill)) {
           const fh = normHexToken(el.fill)
           if (fh) {
-            if (isAccentLikeHex(fh)) el.fill = meta.accent
+            if (matchesAccent(fh)) el.fill = meta.accent
             else if (fh === '#FFFFFF') el.fill = isDarkSlide ? meta.darkSurface : '#FFFFFF'
             else if (lumTok(fh) < 0.25) el.fill = isDarkSlide ? meta.darkSurface : meta.dark
             else el.fill = slideSurface
@@ -880,7 +882,7 @@ function restyleDeckTheme(doc, presetId) {
         }
         if (el.garis && typeof el.garis.warna === 'string' && !isTokenRef(el.garis.warna)) {
           const gh = normHexToken(el.garis.warna)
-          el.garis = { ...el.garis, warna: gh && isAccentLikeHex(gh) ? meta.accent : slideRule }
+          el.garis = { ...el.garis, warna: gh && matchesAccent(gh) ? meta.accent : slideRule }
         }
       }
     }
@@ -901,7 +903,7 @@ function restyleDeckTheme(doc, presetId) {
         const oldHex = normHexToken(el.warna)
         const bgIsLight = lumTok(localBg) > 0.36
         let nextColor = bgIsLight ? meta.dark : meta.light
-        if (oldHex && isAccentLikeHex(oldHex)) {
+        if (oldHex && matchesAccent(oldHex)) {
           nextColor = contrastTok(meta.accent, localBg) >= 4.5 ? meta.accent : readableInkTok(slideInk, localBg, meta.dark, '#FFFFFF')
         } else if (oldHex && bgIsLight) {
           const cand = lumTok(oldHex) > 0.25 ? lightMuted : meta.dark
