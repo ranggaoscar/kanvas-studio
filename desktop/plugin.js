@@ -82,7 +82,7 @@ function ubah(fn, gabung) {
   if (S.undo.length && S.doc.artboards.some(ab => ab.elemen.some(e => e.salinan))) catatTimpaan(S.doc, JSON.parse(S.undo.at(-1)))
   tandaiUbah()
 }
-function tandaiUbah() { S.dirty = true; jadwalSimpan(); emit() }
+function tandaiUbah() { S.qaRevision = (S.qaRevision || 0) + 1; S.dirty = true; jadwalSimpan(); emit() }
 function undo() { if (!S.undo.length) return; S.revision = null; S.redo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.undo.pop()); bersihSel(); tandaiUbah() }
 function redo() { if (!S.redo.length) return; S.revision = null; S.undo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.redo.pop()); bersihSel(); tandaiUbah() }
 function bersihSel() { S.sel = S.sel.filter(id => cariEl(id)); if (!abById(S.ab)) S.ab = S.doc?.artboards[0]?.id || null }
@@ -1879,11 +1879,11 @@ function chartSvgString(el, tokens = null) {
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}" viewBox="0 0 ${w} ${hh}">${parts.join('')}</svg>`
 }
-async function gambarAb(ab, skala) {
+async function gambarAb(ab, skala, samples = null) {
   const tokens = abTokens(ab)
   await muatFontDoc({ artboards: [ab], tokens: S.doc?.tokens }); await document.fonts.ready; await tungguGambar(ab)
   const c = document.createElement('canvas'); c.width = Math.round(ab.w * skala); c.height = Math.round(ab.h * skala)
-  const g = c.getContext('2d'); g.scale(skala, skala)
+  const g = c.getContext('2d', samples ? {willReadFrequently:true} : undefined); g.scale(skala, skala)
   const bg = resolveFillTokens(ab.bg || '#FFFFFF', tokens)
   g.fillStyle = isGrad(bg) ? gradCanvas(g, bg, 0, 0, ab.w, ab.h) : (bg || '#FFFFFF'); g.fillRect(0, 0, ab.w, ab.h)
   for (const rawEl of ab.elemen) {
@@ -1900,6 +1900,7 @@ async function gambarAb(ab, skala) {
       if (el.garis?.tebal) { g.lineWidth = el.garis.tebal; g.strokeStyle = el.garis.warna || '#000'; bentuk(g, el, el.x + el.garis.tebal / 2, el.y + el.garis.tebal / 2, w - el.garis.tebal, hh - el.garis.tebal); g.stroke() }
     } else if (el.tipe === 'teks') {
       const L = layoutTeks(el, tokens)
+      if (samples) sampleTextBackdrop(g,ab.id,el,L,skala,samples)
       g.font = fontStr(el, tokens); g.fillStyle = el.warna || '#101634'; g.textBaseline = 'middle'
       if ('letterSpacing' in g) g.letterSpacing = (el.spasi || 0) + 'px'
       g.textAlign = el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left'
@@ -2392,7 +2393,74 @@ function sisipDataViz(jenis) {
 }
 
 // Live Visual QA score & diagnostics right inside the canvas toolbar
-function hitungQaCepat(doc) {
+// Measure each line on its own baseline, including alignment and letter spacing.
+// A right-aligned value and a left-aligned label may share the same layout slot.
+function qaLines(el, L = layoutTeks(el)) {
+  const ctx = mctx()
+  ctx.font = fontStr(el)
+  const w = el.w || 400, x = el.x || 0, y = el.y || 0
+  const align = el.rata === 'tengah' ? .5 : el.rata === 'kanan' ? 1 : 0
+  return L.lines.flatMap((line, i) => {
+    if (!line.trim()) return []
+    const width = ctx.measureText(line).width + (el.spasi || 0) * Math.max(0,line.length - 1)
+    const left = x + align * (w - width)
+    const cy = y + (i + .5) * L.lh, half = (el.ukuran || 32) * .43
+    return [[left, cy-half, left+width, cy+half]]
+  })
+}
+
+// Sample the composited canvas immediately BEFORE painting a label. This includes
+// the photo crop, gradient, path, transparency and clipping underneath that label.
+function sampleTextBackdrop(g, boardId, el, L, scale, samples) {
+  const ink = hexRgbUI(el.warna || '#101634')
+  if (!ink || el.rotasi) return
+  const points = []
+  for (const [x0,y0,x1,y1] of qaLines(el,L)) {
+    const x = Math.max(0,Math.floor(x0*scale)), y = Math.max(0,Math.floor(y0*scale))
+    const w = Math.min(g.canvas.width-x,Math.ceil(x1*scale)-x)
+    const h = Math.min(g.canvas.height-y,Math.ceil(y1*scale)-y)
+    if (!(w>0 && h>0)) continue
+    const data = g.getImageData(x,y,w,h).data
+    const count = Math.min(15, w)
+    for (const v of [.25,.5,.75]) for (let i=0; i<count; i++) {
+      const at = (Math.floor(h*v)*w + Math.floor((i+.5)*w/count))*4
+      if (data[at+3] < 250) continue
+      const rgb = [data[at],data[at+1],data[at+2]]
+      const b = lumUI(rgb), a = lumUI(ink.map((ch,j) => rgb[j] + (ch-rgb[j])*(el.opacity ?? 1)))
+      points.push({ ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05), rgb })
+    }
+  }
+  // Ignore isolated specular pixels, but flag a substantial low-contrast patch.
+  if (points.length) samples.set(boardId+'\0'+el.id,points.sort((a,b)=>a.ratio-b.ratio)[Math.floor(points.length*.15)])
+}
+
+async function sampleArtboard(ab, samples) {
+  const scale = Math.min(.6, 960/Math.max(ab.w,ab.h))
+  await gambarAb(ab,scale,samples)
+}
+
+function useQaSamples(doc) {
+  const revision = S.qaRevision || 0
+  const [result,setResult] = useState(null)
+  useEffect(() => {
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      const samples = new Map()
+      const resolved = resolveDocTokens(doc)
+      for (const ab of resolved.artboards) {
+        if (cancelled) return
+        if (!ab.elemen.some(e => e.tipe==='teks')) continue
+        try { await sampleArtboard(ab,samples) } catch { /* keep geometric checks for unavailable assets */ }
+        await new Promise(next=>setTimeout(next,0))
+      }
+      if (!cancelled) setResult({doc,revision,samples})
+    }, 300)
+    return () => { cancelled=true; clearTimeout(timer) }
+  },[doc,revision])
+  return result?.doc===doc && result.revision===revision ? result.samples : null
+}
+
+function hitungQaCepat(doc, samples = null) {
   if (!doc?.artboards?.length) return { skor: 0, masalah: ['No artboards.'], saran: [], metrik: [] }
   doc = resolveDocTokens(doc)
   const masalah = [], saran = [], metrik = [], br = doc.brand && S.brands?.map?.[doc.brand]
@@ -2402,15 +2470,21 @@ function hitungQaCepat(doc) {
     const m0 = masalah.length, s0 = saran.length, fSet = new Set(), ukList = []
     const safeM = Math.max(16, Math.round(Math.min(W, H) * 0.032))
     let minEdge = Infinity, inkArea = 0
+    const lines = new Map()
     const box = e => {
-      if (e.tipe === 'teks') { const L = layoutTeks(e); return [e.x || 0, e.y || 0, (e.x || 0) + (e.w || 400), (e.y || 0) + L.h] }
+      if (e.tipe === 'teks') {
+        if (!lines.has(e)) lines.set(e,qaLines(e))
+        const rects = lines.get(e)
+        if (!rects.length) return [0,0,0,0]
+        return [Math.min(...rects.map(r=>r[0])),rects[0][1],Math.max(...rects.map(r=>r[2])),rects.at(-1)[3]]
+      }
       return [e.x || 0, e.y || 0, (e.x || 0) + (e.w || 100), (e.y || 0) + (e.h || 100)]
     }
     els.forEach((el, i) => {
       if (el.sembunyi) return
       const b = box(el), dekor = el.tipe !== 'teks' && ((el.opacity ?? 1) < 0.6 || (b[2] - b[0]) * (b[3] - b[1]) > W * H * 0.6)
       if (!dekor && !el.induk) inkArea += Math.max(0, Math.min(W, b[2]) - Math.max(0, b[0])) * Math.max(0, Math.min(H, b[3]) - Math.max(0, b[1]))
-      if (el.tipe !== 'teks') return
+      if (el.tipe !== 'teks' || !lines.get(el).length || el.dekoratif === true) return
       if (el.font) fSet.add(el.font)
       const uk = el.ukuran || 32; ukList.push(uk)
       const out = b[0] < -2 || b[1] < -2 || b[2] > W + 2 || b[3] > H + 2
@@ -2421,11 +2495,14 @@ function hitungQaCepat(doc) {
       let bg = typeof ab.bg === 'string' ? ab.bg : ab.bg?.warna?.[0] || '#FFFFFF'
       for (const prev of els.slice(0, i)) {
         if (prev.sembunyi) continue
+        if (prev.tipe === 'teks') {
+          if (!prev.dekoratif && !el.rotasi && !prev.rotasi && lines.get(el).some(a=>lines.get(prev)?.some(b=>potong(a,b)))) masalah.push(`${nm} ${el.id}: overlaps text ${prev.id}.`)
+          continue
+        }
         const pb = box(prev)
         if ((prev.tipe === 'kotak' || prev.tipe === 'elips' || prev.tipe === 'grup') && prev.fill && (prev.opacity ?? 1) >= 0.6 && pb[0] <= cx && cx <= pb[2] && pb[1] <= cy && cy <= pb[3]) bg = typeof prev.fill === 'string' ? prev.fill : prev.fill.warna?.[0] || bg
-        if (prev.tipe === 'teks' && potong(b, pb)) masalah.push(`${nm} ${el.id}: overlaps text ${prev.id}.`)
       }
-      const k = kontrasUI(el.warna || '#101634', bg)
+      const k = samples?.get(ab.id+'\0'+el.id)?.ratio ?? kontrasUI(el.warna || '#101634', bg)
       if (k < (uk >= 36 ? 2.6 : 3.5)) masalah.push(`${nm} ${el.id}: low contrast (${k.toFixed(1)}:1).`)
     })
     if (fSet.size > 3) saran.push(`${nm} uses ${fSet.size} font families (aim for ≤3).`)
@@ -2438,7 +2515,7 @@ function hitungQaCepat(doc) {
     metrik.push({ id: ab.id, nama: ab.nama || ab.id, skor: Math.max(0, 100 - abI * 18 - Math.min(30, abS * 4)), whitespacePct: Math.round((1 - Math.min(1, inkArea / Math.max(1, W * H))) * 100), minMarginPx: Number.isFinite(minEdge) ? Math.round(minEdge) : null, fonts: [...fSet] })
   }
   const skor = Math.round(metrik.reduce((a, m) => a + m.skor, 0) / metrik.length)
-  return { skor, masalah, saran, metrik }
+  return { skor, masalah, saran, metrik, sampled: samples?.size || 0 }
 }
 
 // Pure browser editable PowerPoint (.pptx, STORE ZIP) & HTML/React code exporters
@@ -4009,10 +4086,14 @@ function MenuQa({ qa }) {
     else { await S.ctx.os.writeClipboard(teks); host.notify({ kind: 'info', message: 'QA checklist copied to clipboard for your agent.' }) }
   }
   return h('div', { className: 'kv-menu kanan kv-qmenu', ref: tempelMenu(true) },
-    h('div', { className: 'kv-kmenu-kepala' }, h('b', null, `Visual QA · ${qa.skor}/100`), h('span', { className: 'kv-qstat' }, qa.masalah.length ? `${qa.masalah.length} issue(s)` : 'Clean ✓')),
-    qa.metrik.map(m => h('div', { key: m.id, className: 'kv-qmet' }, h('b', null, m.nama), h('span', null, `${m.skor}/100 · space ~${m.whitespacePct}%${m.minMarginPx != null ? ` · margin ${m.minMarginPx}px` : ''}`))),
-    qa.masalah.length ? h('div', { className: 'kv-qsec err' }, h('b', null, 'Issues (fix)'), qa.masalah.slice(0, 6).map((x, i) => h('p', { key: i }, '✗ ' + x))) : null,
-    qa.saran.length ? h('div', { className: 'kv-qsec' }, h('b', null, 'Suggestions'), qa.saran.slice(0, 6).map((x, i) => h('p', { key: i }, '• ' + x))) : null,
+    h('div', { className: 'kv-kmenu-kepala' }, h('b', null, `QA editor · ${qa.skor}/100`), h('span', { className: 'kv-qstat' }, qa.masalah.length ? `${qa.masalah.length} issue(s)` : 'Clean ✓')),
+    h('p',{style:{fontSize:12,margin:'4px 0 10px'}},qa.sampled ? 'Kontras dari render · '+qa.sampled+' layer teks. Klik halaman untuk melihatnya.' : 'Pemeriksaan geometri dan warna dasar.'),
+    qa.metrik.map(m => h('button', { key: m.id, type:'button', className: 'kv-qmet', style:{width:'100%',cursor:'pointer'}, onClick:()=>{
+      const ab=S.doc.artboards.find(a=>a.id===m.id)
+      if (ab) { S.ab=ab.id; S.sel=[]; S.menu=null; fitAb(ab); emit() }
+    } }, h('b', null, m.nama), h('span', null, `${m.skor}/100 · space ~${m.whitespacePct}%${m.minMarginPx != null ? ` · margin ${m.minMarginPx}px` : ''}`))),
+    qa.masalah.length ? h('div', { className: 'kv-qsec err' }, h('b', null, 'Issues (fix)'), qa.masalah.map((x, i) => h('p', { key: i }, '✗ ' + x))) : null,
+    qa.saran.length ? h('div', { className: 'kv-qsec' }, h('b', null, 'Suggestions'), qa.saran.map((x, i) => h('p', { key: i }, '• ' + x))) : null,
     !qa.masalah.length && !qa.saran.length ? h('p', { className: 'kv-kmenu-kosong' }, 'Zero overlap, clean margins, strong contrast, and cohesive typography.') : null,
     (qa.masalah.length || qa.saran.length) ? h('button', { className: 'kv-kirim', onClick: kirimQa }, 'Send QA fixes to agent') : null)
 }
@@ -4044,22 +4125,33 @@ function StudiKonsep({ study, close }) {
   const [choice, select] = useState(Math.max(0, 'ABC'.indexOf(row.winner)))
   const labels = ['Hierarki','Komposisi','Tipografi','Warna','Orisinalitas','Relevansi','Detail']
   const selected = row.table[choice]
-  const add = () => {
+  const [page, showPage] = useState(0)
+  const decks = study.studies.map((cover,i)=>[cover,...(study.studyPages?.[i] || [])])
+  const count = Math.min(...decks.map(d=>d.length))
+  const add = all => {
     if (S.doc.meta !== study || selected.issues) return
-    const ab = study.studies[choice]
-    const x = Math.max(...S.doc.artboards.map(a => a.x + a.w)) + 160
-    const copy = { ...clone(ab), id:uid('a'), x, nama:'Konsep ' + selected.key, elemen:klonPohon(ab.elemen) }
+    let x = Math.max(...S.doc.artboards.map(a => a.x + a.w)) + 160
+    const copies = (all ? decks[choice] : [decks[choice][page]]).map(ab=>{
+      const copy = { ...clone(ab), id:uid('a'), x, nama:'Konsep ' + selected.key + ' · ' + ab.nama, elemen:klonPohon(ab.elemen) }
+      x += ab.w + 160
+      return copy
+    })
     S.modal = null
     S.sel = []
-    S.ab = copy.id
+    S.ab = copies[0].id
     S.propAb = false
-    ubah(doc => doc.artboards.push(copy))
-    fitAb(copy)
+    ubah(doc => doc.artboards.push(...copies))
+    fitAb(copies[0])
     tulisAktif()
   }
   return h('div',{className:'kv-studies', onKeyDown:e=>{e.stopPropagation(); if(e.key==='Escape')close()}},
     h('p',null,study.reference.strategy?.objective || 'Bandingkan komposisi pembuka.'),
-    h('div',{className:'kv-study-grid',ref:grid},study.studies.map((ab,i)=>{
+    count>1 ? h('div',{className:'kv-study-pages',role:'group','aria-label':'Bandingkan per halaman'},
+      h('span',null,'Halaman'),
+      decks[0].slice(0,count).map((ab,i)=>h('button',{key:i,type:'button','aria-pressed':i===page,
+        title:ab.nama,onClick:()=>showPage(i)},i+1))) : null,
+    h('div',{className:'kv-study-grid',ref:grid},decks.map((deck,i)=>{
+      const ab=deck[page]
       const {key,taste,issues,route}=row.table[i]
       return h('button',{key,type:'button','aria-pressed':choice===i,onClick:()=>select(i),autoFocus:key===row.winner},
         h('span',{className:'kv-study-thumb'},h(Thumb,{ab,lebar:width})),
@@ -4068,14 +4160,15 @@ function StudiKonsep({ study, close }) {
         h('span',null,issues?'Perlu koreksi':taste==null?'Belum dinilai':taste+' / 100'))
     })),
     selected.scores ? h('div',{className:'kv-study-scores'}, labels.map((label,i)=>h('span',{key:label},label,' ',h('strong',null,selected.scores[i])))) : null,
-    h('p',null,'Skor AI per aspek 0–10. Salinan menjadi halaman baru tanpa memakai kredit.'),
+    h('p',null,(count>1?'Skor AI untuk seluruh presentasi. ':'')+'Nilai per aspek 0–10. Salinan ditambahkan di akhir tanpa memakai kredit.'),
     selected.route?h('div',{className:'kv-study-choice'},
       h('label',null,h('input',{type:'checkbox',checked:favorite===selected.route,disabled:!!selected.issues,onChange:e=>remember(e.target.checked?selected.route:null)}),
         'Utamakan '+types[selected.route]+' bila skor berdekatan'),
       h('small',null,'Tersimpan di browser untuk ruang kerja ini. '+(favorite?'Favorit saat ini · '+types[favorite]:'Opsional.')),
       favorite?h('button',{type:'button',className:'kv-ghost',onClick:()=>remember(null)},'Lupakan favorit'):null):null,
     h('div',{className:'kv-mact'},h(Button,{variant:'secondary',size:'sm',onClick:close},'Tutup'),
-      h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:add},'Tambah salinan '+selected.key)))
+      count>1?h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:()=>add(true)},'Salin semua '+count+' halaman '+selected.key):null,
+      h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:()=>add(false)},count>1?'Salin halaman '+(page+1)+' '+selected.key:'Tambah salinan '+selected.key)))
 }
 function bukaStudi() {
   const study=S.doc.meta
@@ -4111,7 +4204,7 @@ function EditKampanye({doc}) {
       h('button',{className:'kv-ghost',type:'submit'},'Terapkan ke semua')))
 }
 function Atas({ diPane } = {}) {
-  const qa = hitungQaCepat(S.doc), br = brandAktif()
+  const qa = hitungQaCepat(S.doc,useQaSamples(S.doc)), br = brandAktif()
   const qaCls = qa.masalah.length || qa.skor < 65 ? 'err' : qa.skor < 85 ? 'warn' : 'ok'
   return h('header', { className: 'kv-top' },
     h('div', { className: 'kv-brand' }, h(Logo), h('span', null, 'Kanvas Studio')),
@@ -4970,6 +5063,10 @@ const CSS = `
 .kv .kv-study-box{width:min(720px,calc(100% - 24px));box-sizing:border-box;padding:18px}
 .kv-studies{display:grid;gap:14px;min-width:0}
 .kv-study-grid{display:grid;min-width:0;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.kv-study-pages{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.kv-study-pages button{min-width:32px;height:32px;border-radius:7px;background:var(--ui-bg-elevated);color:inherit;border:1px solid var(--ui-stroke-secondary);cursor:pointer}
+.kv-study-pages button[aria-pressed=true]{border-color:var(--kv-acc);font-weight:700}
+.kv-studies .kv-mact{flex-wrap:wrap}
 .kv-study-grid button{display:grid;gap:7px;padding:7px 2px;justify-items:center;align-content:start;border:1px solid var(--ui-stroke-secondary);background:transparent;border-radius:8px;font-size:12px}
 .kv-study-grid button[aria-pressed=true]{outline:2px solid var(--kv-acc)}
 .kv-study-thumb{display:grid;place-items:center;max-width:100%;overflow:hidden}
@@ -5057,4 +5154,4 @@ export default {
 }
 
 /* =============== 11. ENGINE (dipakai app lokal & perender untuk agent) =============== */
-export const engine = { S, emit, buka, urlGambarAman, sinkronKomponen, bidangDariTitik, terapkanTata, urutPohon, muatFontDoc, fontGagal, namaFont, normalisasi, layoutTeks, tinggi, fontStr, gambarAb, svgAb, chartSvgString, fillCss, isGrad, gradSvg, skalaPath, CAP, buatPdf, buatPdfBytes, keBlob, abTokens, resolveDocTokens, resolveElementTokens, resolveFillTokens, mergeTokens, extractTokensFromDoc, bindDocLiteralsToTokens, restyleDeckTheme, TOKEN_PRESETS, GOOGLE_FONTS, LOGO_SVG }
+export const engine = { S, emit, buka, urlGambarAman, sinkronKomponen, bidangDariTitik, terapkanTata, urutPohon, muatFontDoc, fontGagal, namaFont, normalisasi, layoutTeks, tinggi, fontStr, gambarAb, sampleArtboard, qaLines, hitungQaCepat, svgAb, chartSvgString, fillCss, isGrad, gradSvg, skalaPath, CAP, buatPdf, buatPdfBytes, keBlob, abTokens, resolveDocTokens, resolveElementTokens, resolveFillTokens, mergeTokens, extractTokensFromDoc, bindDocLiteralsToTokens, restyleDeckTheme, TOKEN_PRESETS, GOOGLE_FONTS, LOGO_SVG }

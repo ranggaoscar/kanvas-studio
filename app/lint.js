@@ -88,7 +88,7 @@ function spacingIsErratic(gaps) {
   return uniq.length >= 3 && spread >= 18 && off8 >= 2 && !(off4 === 0 && uniq.length <= 3)
 }
 
-export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, fontGagal = () => false, brand = null }) {
+export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, fontGagal = () => false, brand = null, samples, qaLines }) {
   const fontHilang = new Set()
   const masalah = [], saran = [], ids = new Set(), metrik = []
   const mc = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
@@ -134,6 +134,7 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
     const nm = `[${ab.nama || ab.id}]`, W = ab.w || 0, H = ab.h || 0, els = ab.elemen || []
     const mStart = masalah.length, sStart = saran.length
     const kecil = [], ukuranTeks = [], fontSet = new Set(), topNonDecor = []
+    const inkLines = new Map(), repairs = []
     const accentHues = [], tataJarak = new Set()
     const minimal = Math.max(12, Math.round(Math.min(W, H) / 60))
     const safeMargin = Math.max(16, Math.round(Math.min(W, H) * 0.032))
@@ -196,11 +197,17 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
         if (!el.src) masalah.push(`${lab}: empty src.`)
         else if (!adaGambar(el.src)) masalah.push(`${lab}: image file not found: ${el.src}`)
       }
-      if (el.tipe !== 'teks') return
+      if (el.tipe !== 'teks' || el.dekoratif === true) return
 
       if (fontGagal(el)) fontHilang.add(String(el.font || '').trim() || 'Plus Jakarta Sans')
       if (el.font) fontSet.add(String(el.font).trim())
       const L = ukurTeks(el), uk = el.ukuran || 32, n = L.lines.length
+      if (qaLines) inkLines.set(el,qaLines(el,L))
+      if (el.slotHeight > 0 && !el.kunci && (L.h > el.slotHeight+2 || L.lw > (el.w||400)+2)) {
+        const fit = Math.min(el.slotHeight / L.h, (el.w||400) / Math.max(1,L.lw))
+        repairs.push({id:el.id,size:Math.max(18,Math.floor(uk * fit * .98))})
+        masalah.push(`${lab}: text exceeds reserved space.`)
+      }
       const rawText = String(el.teks || '').trim()
       ukuranTeks.push(uk)
       if (uk < minimal) kecil.push([uk, el.id])
@@ -240,8 +247,9 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
         const cy = (y0 + y1) / 2
         const inset = Math.min(12, Math.max(2, (x1 - x0) * 0.15))
         const pts = (x1 - x0) > 40 ? [[x0 + inset, cy], [(x0 + x1) / 2, cy], [x1 - inset, cy]] : [[(x0 + x1) / 2, cy]]
-        let worstK = Infinity, worstBg = null
-        for (const [px, py] of pts) {
+        const sampled = samples?.get(ab.id+'\0'+el.id)
+        let worstK = sampled?.ratio ?? Infinity, worstBg = sampled?.rgb ?? null
+        for (const [px, py] of sampled ? [] : pts) {
           const cands = latarDi(ab, els, i, px, py)
           if (!cands) continue
           for (const bgRgb of cands) {
@@ -254,6 +262,7 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
           const [keras, lunak] = uk >= 60 ? [2.2, 3] : uk >= 36 ? [2.6, 3] : besar ? [3, 4.5] : [3.5, 4.5]
           const pesan = `${lab}: contrast ${worstK.toFixed(1)}:1 (aim for ≥${lunak}:1): text ${el.warna} on background ~${hex(worstBg)}.`
           if (worstK < keras) masalah.push(pesan); else if (worstK < lunak) saran.push(pesan)
+          if (!el.kunci && sampled && worstK < lunak) repairs.push({id:el.id,background:hex(worstBg)})
         }
       }
 
@@ -274,7 +283,8 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
       // Overlaps earlier text, overlaps icon vector, or overflows card behind it
       for (const b of els.slice(0, i)) {
         if (b.sembunyi) continue
-        if (b.tipe === 'teks' && potong(box, kotak(b))) {
+        if (b.tipe === 'teks' && !b.dekoratif && potong(box, kotak(b)) &&
+            (!qaLines || el.rotasi || b.rotasi || inkLines.get(el).some(a=>inkLines.get(b)?.some(bx=>potong(a,bx))))) {
           masalah.push(`${lab}: overlaps text ${b.id} ("${String(b.teks || '').slice(0, 24)}").`)
         }
         if (b.tipe === 'path' && b.ikon && (b.opacity ?? 1) >= 0.4 && (b.w || 0) * (b.h || 0) < W * H * 0.15) {
@@ -402,6 +412,7 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
       bodyTextPct,
       accentHues: accentHues.length,
       issues: abIssues,
+      repairs,
       suggestions: abSuggs
     })
   }

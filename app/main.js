@@ -139,15 +139,17 @@ async function render(p) {
     const br = await api('brands')
     if (br.ok && Array.isArray(br.brands)) brand = br.brands.find(b => b.id === doc.brand) || null
   }
-  const cek = periksa(engine.resolveDocTokens(doc), { layoutTeks: engine.layoutTeks, fontStr: engine.fontStr, adaGambar: s => gambarAda.has(s), fontGagal: engine.fontGagal, brand })
+  const samples = new Map()
+  const resolved = engine.resolveDocTokens(doc)
+  const check = () => periksa(resolved, { layoutTeks: engine.layoutTeks, fontStr: engine.fontStr, adaGambar: s => gambarAda.has(s), fontGagal: engine.fontGagal, brand, samples, qaLines:engine.qaLines })
   const pilih = doc.artboards, hasil = []
-  if (p.get('mode') === 'qa_only') return { ok: true, judul: doc.judul, hasil, ...cek }
   if (p.get('mode') === 'sheet') {
     // Keep the complete draft in one bounded Vision image. Run layout and QA
     // on the original artboards, never on a scaled copy of the scene graph.
-    if (!pilih.length || pilih.length > 8) throw Error('Pilih 1–8 halaman.')
+    if (!pilih.length || pilih.length > (doc.meta?.compare ? 18 : 8)) throw Error('Jumlah halaman di luar batas pratinjau.')
     const cols = doc.meta?.compare ? 3 : pilih.length === 1 ? 1 : 2, rows = Math.ceil(pilih.length / cols)
-    const cellW = Math.floor(1500 / cols), cellH = Math.floor(1550 / rows)
+    const review = doc.meta?.compare === true
+    const cellW = Math.floor((review ? 1380 : 1500) / cols), cellH = Math.floor((review ? 1440 : 1550) / rows)
     const scale = Math.min(1, ...pilih.flatMap(a => [(cellW - 16) / a.w, (cellH - 16) / a.h]))
     const w = Math.ceil(Math.max(...pilih.map(a => a.w * scale))) + 16
     const h = Math.ceil(Math.max(...pilih.map(a => a.h * scale))) + 16
@@ -157,13 +159,21 @@ async function render(p) {
     const ctx = c.getContext('2d')
     ctx.fillStyle = '#D6D6D6'
     ctx.fillRect(0, 0, c.width, c.height)
-    for (const [i, ab] of pilih.entries()) {
-      const page = await engine.gambarAb(ab, scale)
+    for (const [i, ab] of resolved.artboards.entries()) {
+      const page = await engine.gambarAb(ab, scale, samples)
       ctx.drawImage(page, i % cols * w + 8, Math.floor(i / cols) * h + 8)
     }
-    hasil.push({ id: 'sheet', nama: 'Review', w:c.width, h:c.height, data:c.toDataURL('image/jpeg', .9) })
-    return { ok:true, judul:doc.judul, hasil, ...cek }
+    // Only the disposable review sheet is compressed. Exports keep their native resolution.
+    hasil.push({ id: 'sheet', nama: 'Review', w:c.width, h:c.height, data:c.toDataURL('image/jpeg', review ? .79 : .9) })
+    return { ok:true, judul:doc.judul, hasil, ...check() }
   }
+  for (const ab of resolved.artboards) {
+    if (engine.isGrad(ab.bg) || ab.elemen.some(e=>e.tipe==='gambar'||e.tipe==='path'||engine.isGrad(e.fill)||e.opacity<1)) {
+      await engine.sampleArtboard(ab,samples)
+    }
+  }
+  const cek = check()
+  if (p.get('mode') === 'qa_only') return { ok: true, judul: doc.judul, hasil, ...cek }
   if (format === 'pdf') {
     const hal = []
     for (const ab of pilih) {

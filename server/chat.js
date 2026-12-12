@@ -489,6 +489,7 @@ export async function handleChatStream(req, res, body = {}, studioHandle = null)
         const { doc, report, summary } = await createFromReference({
           product,preferredRoute:body.preferredRoute,
           sample:rawAttachments[0]?.sample, compare:true, briefOnly,
+          validateUnchanged:()=>{ check(); return true },
           prompt:prompt + (style ? '\nArt direction: ' + style : ''), url:previews[0]?.image_url.url,
           progress:message => send('thinking',{message}),
           complete:async messages => {

@@ -3,6 +3,13 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.0]
+
+- Streamline Vision review input. Reuse rendered pages when the selected design is unchanged, clean and validated by the host.
+- Compare three complete presentations, review any page side by side and append an editable slide or deck. The two model calls now evaluate the entire sequence.
+- Check text against sampled canvas pixels and measured lines. Preview local contrast and fit corrections and reject changes that regress previously clean pages.
+- Distinguish target attainment from variance in spreadsheet reports. Use an explicit quarter when available and avoid dating an undated report with the current month.
+
 ## [0.8.0]
 
 - Create editable slides from an outline or raw data, generate poster concepts and revise copy or layout through local chat.

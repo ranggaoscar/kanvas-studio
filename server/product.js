@@ -83,7 +83,7 @@ export function productOpening(plan,format,route,aspect) {
         size:n.role==='detail'?32:41,weight:n.role==='cta'?700:400})
     })
   }
-  return {...plan,pages:[{background:bg,nodes},...plan.pages.slice(1)]}
+  return {...plan,pages:[{...plan.pages[0],background:bg,nodes},...plan.pages.slice(1)]}
 }
 
 function fitText(el,maxH,min=22) {

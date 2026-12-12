@@ -280,12 +280,19 @@ export function analyzeTabularData(sheet = {}) {
   }
 
   // Growth / Variance calculation
-  let growthPct = null, growthLabel = '', growthDetail = ''
+  let growthPct = null, growthLabel = '', growthDetail = '', attainmentPct = null
   if (targetMetric) {
     const targetVals = pairs.map(p => p.target).filter(Number.isFinite)
     const totalTarget = targetVals.reduce((s, v) => s + v, 0)
-    if (Math.abs(totalTarget) > 1e-9) {
-      growthPct = ((total - totalTarget) / Math.abs(totalTarget)) * 100
+    // Never compare a full actual column against partial targets, a different
+    // currency, a non-positive denominator, or the target column itself.
+    if (targetMetric !== primaryMetric && pairs.length === rows.length &&
+        targetVals.length === rows.length && totalTarget > 0 &&
+        targetMetric.kind === primaryMetric.kind && targetMetric.currency === primaryMetric.currency) {
+      const delta = total - totalTarget
+      const equal = Math.abs(delta) <= Number.EPSILON * Math.max(Math.abs(total), totalTarget) * rows.length
+      growthPct = equal ? 0 : delta / totalTarget * 100
+      attainmentPct = equal ? 100 : total / totalTarget * 100
       growthLabel = 'Varians vs Target'
       growthDetail = `Target ${formatMetricValue(totalTarget, targetMetric)}`
     }
@@ -329,7 +336,7 @@ export function analyzeTabularData(sheet = {}) {
           label: growthLabel,
           value: formatMetricValue(growthPct, { kind: 'percent', signed: true }),
           detail: growthDetail,
-          tone: growthPct >= 0 ? 'positive' : 'negative'
+          tone: growthPct === 0 ? 'neutral' : growthPct > 0 ? 'positive' : 'negative'
         }
       : {
           label: `Rata-rata`,
@@ -406,7 +413,7 @@ export function analyzeTabularData(sheet = {}) {
       chart = {
         type: chartType,
         title: `Perbandingan ${primaryMetric.header}`,
-        subtitle: `${subtitleParts.join(' · ')} · diurutkan tertinggi`,
+        subtitle: [`Per ${dimension.header.toLowerCase()}`, scale.scaleNote].filter(Boolean).join(' · '),
         data: topItems.map(p => ({ label: p.label, value: scaleVal(p.value) })),
         unit: scale.unit,
         highlightIndex: 0
@@ -428,14 +435,15 @@ export function analyzeTabularData(sheet = {}) {
     const isTimeTrend = !targetMetric && dimension.kind === 'time'
     insights.push({
       tag: targetMetric ? 'CAPAIAN TARGET' : isTimeTrend ? 'RINGKASAN TREN' : 'RATA-RATA VARIANS',
-      title: formatMetricValue(growthPct, { kind: 'percent', signed: true }),
+      title: formatMetricValue(attainmentPct ?? growthPct, { kind: 'percent', signed: attainmentPct == null }),
       value: growthDetail,
       detail: targetMetric
-        ? (growthPct >= 0 ? 'Realisasi total melampaui target periode.' : 'Realisasi total masih di bawah target periode.')
+        ? (growthPct === 0 ? 'Realisasi total tepat mencapai target.' :
+          growthPct > 0 ? 'Realisasi total melampaui target periode.' : 'Realisasi total masih di bawah target periode.')
         : isTimeTrend
           ? (growthPct >= 0 ? `Tren meningkat dari ${pairs[0].label} ke ${pairs.at(-1).label}.` : `Tren menurun dari ${pairs[0].label} ke ${pairs.at(-1).label}.`)
           : (growthPct >= 0 ? `Rata-rata varians positif pada ${pairs.length} ${dimension.header.toLowerCase()}.` : `Rata-rata varians negatif pada ${pairs.length} ${dimension.header.toLowerCase()}.`),
-      tone: growthPct >= 0 ? 'positive' : 'negative'
+      tone: growthPct === 0 ? 'neutral' : growthPct > 0 ? 'positive' : 'negative'
     })
   } else {
     insights.push({
@@ -459,7 +467,9 @@ export function analyzeTabularData(sheet = {}) {
 
   // Conclusion-first editorial headline
   let headline = sheetName
-  if (dimension.kind === 'time' && growthPct != null) {
+  if (attainmentPct != null && dimension.kind === 'time') {
+    headline = `${primaryMetric.header} mencapai ${formatMetricValue(attainmentPct, {kind:'percent'})} dari target`
+  } else if (dimension.kind === 'time' && !targetMetric && growthLabel === 'Pertumbuhan') {
     headline = `${primaryMetric.header} ${growthPct >= 0 ? 'tumbuh' : 'turun'} ${formatMetricValue(growthPct, { kind: 'percent', signed: true })} — puncak di ${top.label}`
   } else if (isProportion) {
     headline = `${top.label} mendominasi ${shareOfTotal}% komposisi ${primaryMetric.header}`
@@ -495,7 +505,7 @@ export function analyzeTabularData(sheet = {}) {
     targetMetric,
     varianceMetric,
     numericColIndices,
-    stats: { total, average, top, bottom, growthPct, count: pairs.length },
+    stats: { total, average, top, bottom, growthPct, attainmentPct, count: pairs.length },
     kpis,
     insights,
     chart,

@@ -253,6 +253,19 @@ function buildInsightCards(pfx, { insights = [], x, y, w, arah = 'kolom', palett
   }
 }
 
+export function reportPeriod(sheets, title) {
+  const quarters = new Set(), years = new Set()
+  for (const raw of [title, ...sheets.map(s => s.name)]) {
+    const text = String(raw || '').replace(/[_-]/g, ' ')
+    for (const [, q, year] of text.matchAll(/\b(?:Q|kuartal|triwulan)\s*([1-4])\b(?:\s+((?:19|20)\d{2})\b)?/gi)) {
+      quarters.add('Q' + q)
+      if (year) years.add(year)
+    }
+  }
+  if (quarters.size !== 1 || years.size > 1) return 'Belum ditentukan'
+  return [...quarters, ...years].join(' ')
+}
+
 export function buildReportFromSheets(sheets = [], {
   judul = 'Executive Business Report',
   subtitle = '',
@@ -285,7 +298,7 @@ export function buildReportFromSheets(sheets = [], {
       ? `${lead.profile.headline}. Ringkasan eksekutif otomatis dari ${validSheets.length} lembar data (${totalRows} baris).`
       : `Laporan terstruktur dari ${validSheets.length} lembar data (${totalRows} baris).`),
     highlights: lead.profile.kpis.slice(0, 3),
-    period: period || new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }).toUpperCase(),
+    period: period || date || reportPeriod(validSheets, judul),
     author: author || organization,
     docId: docId || 'KANVAS · A4'
   })
@@ -513,7 +526,7 @@ export function buildAdminReportDoc({
       els.push({ id: `${pfx}_mrule`, tipe: 'kotak', x: mx, y: 952, w: cw, h: 1, fill: rule, radius: 0 })
       const metaItems = [
         { k: 'PREPARED BY', v: pg.author || author || organization },
-        { k: 'REPORT PERIOD', v: pg.date || date || pg.period || period || 'Current Cycle' },
+        { k: 'REPORT PERIOD', v: pg.period || period || pg.date || date || 'Belum ditentukan' },
         { k: 'DOCUMENT ID', v: pg.docId || docId || `${confidentiality} · A4` }
       ]
       els.push({

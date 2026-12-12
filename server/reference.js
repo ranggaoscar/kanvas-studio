@@ -4,7 +4,7 @@ import { layoutTeksServer } from './layout.js'
 import { ensureInkContrast } from './dataviz.js'
 import { creativeBrief, checkCopy, MOTIFS } from './creative-brief.js'
 import { drawMotif } from './creative-art.js'
-import { proposals, compareDocument, chooseProposal, tasteWeights } from './creative-composition.js'
+import { proposals, compareDocument, chooseProposal, tasteWeights, alignProcess } from './creative-composition.js'
 import { containProduct } from './product.js'
 
 const DIRECTIONS = ['composition', 'hierarchy', 'typography', 'texture']
@@ -156,7 +156,7 @@ export function composeReference(plan, { w, h }, product=null) {
   const { style } = plan
   const artboards = plan.pages.map((page,i) => {
     const bg = style[page.background], shapes = [], texts = []
-    for (const n of page.nodes) {
+    for (const n of (i ? alignProcess(page) : page).nodes) {
       const [x,y,width,height] = n.box.map((v,j)=>Math.round(v * (j%2 ? h : w)/1000))
       const pos = { id:n.id,x,y,w:Math.min(width,w-x) }
       const color = style[n.paint]
@@ -256,18 +256,55 @@ export function designMessages(prompt, url, measured, product=null) {
     'There is no reference image. Art-direct from the audience and brief. Choose original imagery, palette and type, and describe your visual decisions in style.',
     designInstruction.split('\n').slice(5)).join('\n')
   instruction+='\nThe industry palette and narrative roles are suggestions. Prioritize the actual brief and reference. Never assume missing facts. Remove dangling punctuation and do not print stage names like "promise" or "evidence".'
-  if (format.deck) instruction+='\nEach page must advance the argument. Use the sequence as narrative jobs and put a unique, short conclusion in the title. Set page.notes to one or two natural spoken sentences connecting the evidence to the next decision, in the user’s language. Do not invent dates, metrics or promises.'
+  if (format.deck) instruction+='\nEach page must advance the argument. Use the sequence as narrative jobs and put a unique, short conclusion in the title. For a process, align each step number and its label to the same marker. For charts preserve every axis, baseline, value and unit. Set page.notes to one or two natural spoken sentences connecting the evidence to the next decision, in the user’s language. Do not invent dates, metrics or promises.'
   if (product) instruction+='\nThis image is the actual product, not a style reference. The engine will place the complete original on the opening. Do not trace, recolor, redraw or invent product specifications. Give the opening one title, at most three short supporting text nodes, and one simple rect as a color cue. Do not provide a URL or image node. No price, CTA or claims unless supplied.'
   return messages(instruction,brief,url?[url]:[])
 }
 
 const comparisonInstruction = [
-  'The first three panels of image 2 are competing opening designs A, B, C in reading order. Remaining panels are shared content slides. They will NOT all be published.',
-  'Rate each opening from 0 to 10 on seven axes in this exact order: hierarchy, composition, typography, color, originality, relevance to the brief, finish. Judge legibility at small size, not just decoration. Use the supplied weights. Prefer a technically clean opening.',
-  'Include "ratings":{"A":[7 numbers],"B":[7 numbers],"C":[7 numbers]} and "candidate":"A" or "B" or "C" for your highest weighted candidate. Include critique and patches for ONLY that candidate and shared pages. Use the exact ids in supplied nodes, never the A_/B_/C_ preview prefixes. A motif is a generated illustration and cannot be patched. State what makes the winning approach fit the audience.'
+  'Each column of image 2 is a complete proposal A, B or C, left to right. Read each from top to bottom. Each row is one page. They will NOT all be published.',
+  'Rate each entire column from 0 to 10 on seven axes in this exact order: hierarchy, composition, typography, color, originality, relevance to the brief, finish. Examine continuity and pacing across pages. Check axis and data labels, every step marker, and the final action. Use the supplied weights. Prefer a technically clean deck.',
+  'Return ratings for A,B,C (arrays of seven scores), candidate (winning letter), critique and patches for ONLY that candidate. Use unprefixed node IDs. Each node is [id,kind or role,box,paint,size?,text?]. Inner pages give shared [id,role or kind,text?], with [id,box,size?] in each column layout. Metrics are [QA,issue count] in row order. Never patch a motif or photo. Explain the winning visual decision.'
 ].join('\n')
 
-export async function createFromReference({ prompt, url, sample, complete, render, progress = () => {}, compare = false, briefOnly = false, comparisonVersion = 2, product = null, preferredRoute }) {
+// The comparison image was painted from the actual candidates. Reuse the
+// per-page checks only for an untouched column, with host validation intact.
+function reusableColumn(preview, before, draft, key) {
+  return preview.issues.length===0 && before.issues.length===0 &&
+    before.metrics?.length===draft.artboards.length &&
+    before.metrics.every((m,i)=>m.id==='study'+key+i && m.issues===0 &&
+      Number.isFinite(m.skor) && !m.repairs?.length)
+}
+
+function safeRevision(before, after) {
+  if (after.issues.length || (!before.issues.length && after.score < before.score)) return false
+  if (!before.metrics?.length) return true
+  return after.metrics?.length === before.metrics.length && before.metrics.every((page,i)=>
+    page.issues || after.metrics[i].skor >= page.skor)
+}
+
+// Only the renderer supplies these hints. Never change words, order, positions,
+// photo geometry or locked content. One local proof pass, no extra model call.
+function repairDraft(doc,metrics) {
+  const candidate=structuredClone(doc), changed=new Set()
+  for (const [i,page] of candidate.artboards.entries()) {
+    for (const fix of metrics?.[i]?.repairs || []) {
+      const el=page.elemen.find(e=>e.tipe==='teks' && !e.kunci && e.id===fix.id)
+      if (!el) continue
+      if (/^#[a-f0-9]{6}$/i.test(fix.background)) {
+        const color=ensureInkContrast(el.warna,fix.background,4.5)
+        if (el.warna!==color) { el.warna=color; changed.add(el.id) }
+      }
+      if (Number.isInteger(fix.size) && fix.size>=18 && fix.size<el.ukuran) {
+        el.ukuran=fix.size
+        changed.add(el.id)
+      }
+    }
+  }
+  return {candidate,count:changed.size}
+}
+
+export async function createFromReference({ prompt, url, sample, complete, render, validateUnchanged, progress = () => {}, compare = false, briefOnly = false, comparisonVersion = 3, product = null, preferredRoute }) {
   requireValid(!product || (compare && url && !briefOnly),'Foto produk memerlukan pratinjau.')
   requireValid(prompt && (briefOnly ? !url && compare : /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(url)), 'Tulis brief dan lampirkan satu referensi PNG atau JPG.')
   const format = referenceFormat(prompt)
@@ -279,16 +316,23 @@ export async function createFromReference({ prompt, url, sample, complete, rende
   const options = compare ? proposals(plan,format,brief,comparisonVersion,product) : [{key:'A',plan}]
   const docs=options.map(o=>composeReference(o.plan,format,product))
   if (compare) progress('Membandingkan tiga komposisi untuk '+(plan.strategy.audience||brief.audience||'brief ini')+'…')
-  const preview = readSheetResult(await render(compare ? compareDocument(docs) : docs[0]),format.pages+options.length-1)
+  const preview = readSheetResult(await render(compare ? compareDocument(docs) : docs[0]),format.pages*options.length)
   progress('Menilai hierarki, komposisi dan kesesuaian dengan brief…')
   const compact=p=>({...p,nodes:p.nodes.map(({d,...n})=>n)})
   const reviewInput={brief:prompt,measured,style:plan.style,strategy:plan.strategy,
     pages:plan.pages.slice(compare?1:0).map(compact), issues:preview.issues.slice(0,10), suggestions:preview.suggestions.slice(0,8)}
   let instruction=critiqueInstruction
   if(compare) {
-    reviewInput.metrics=preview.metrics
+    reviewInput.metrics=preview.metrics?.map(m=>[m.skor,m.issues])
     reviewInput.weights=tasteWeights
-    reviewInput.openings=options.map(o=>({key:o.key,...compact(o.plan.pages[0])}))
+    // The rendered sheet already carries the artwork. Keep coordinates and
+    // exact copy for the critic, omitting vector paths, notes and local QA hints.
+    reviewInput.openings=options.map(({key,plan})=>({key,nodes:plan.pages[0].nodes.map(n=>
+      n.kind==='text'?[n.id,n.role,n.box,n.paint,n.size,n.text]:[n.id,n.kind,n.box,n.paint])}))
+    reviewInput.pages=plan.pages.slice(1).map(p=>p.nodes.map(n=>
+      n.kind==='text'?[n.id,n.role,n.text]:[n.id,n.kind]))
+    if (format.pages>1) reviewInput.layouts=options.map(o=>({key:o.key,
+      pages:o.plan.pages.slice(1).map(p=>p.nodes.map(n=>n.size?[n.id,n.box,n.size]:[n.id,n.box]))}))
     instruction+='\n'+comparisonInstruction+'\nEvaluate all three independently. Order is arbitrary. Never reward a candidate for position.'
     if (product) instruction+='\nImage 1 is a product photo. Prioritize product visibility and copy legibility. Do not patch the photo node, obscure the product or change any identifying detail.'
     if(briefOnly) instruction=instruction.replace('Image 1 is a style reference. Image 2 is','There is no reference. The single image is').replace('with the reference','against the brief').replace('of image 2','of the contact sheet')
@@ -298,7 +342,7 @@ export async function createFromReference({ prompt, url, sample, complete, rende
   if (compare) {
     let answer
     try { answer=decode(raw) } catch { answer={} }
-    requireValid(preview.metrics?.length===format.pages+2,'Metrik kandidat tidak lengkap.')
+    requireValid(preview.metrics?.length===format.pages*3,'Metrik kandidat tidak lengkap.')
     const choice=chooseProposal(options,preview,answer,preferredRoute)
     plan=choice.plan
     draft=docs[options.findIndex(o=>o.key===choice.winner)]
@@ -315,7 +359,7 @@ export async function createFromReference({ prompt, url, sample, complete, rende
       if (JSON.stringify(revised) !== JSON.stringify(draft)) {
         progress('Memeriksa ulang keterbacaan dan tata letak revisi…')
         const after = readSheetResult(await render(revised),format.pages)
-        if (!after.issues.length && (before.issues.length || after.score >= before.score)) {
+        if (safeRevision(before,after)) {
           doc = revised
           final = after
           applied = review.count
@@ -324,14 +368,44 @@ export async function createFromReference({ prompt, url, sample, complete, rende
       }
     }
   } catch { status = 'rejected' }
-  if (compare && doc===draft) final=readSheetResult(await render(draft),format.pages)
+  if (compare && doc===draft) {
+    const reuse = typeof validateUnchanged==='function' &&
+      reusableColumn(preview,before,draft,comparison.winner) && await validateUnchanged(draft)
+    if (!reuse) final=readSheetResult(await render(draft),format.pages)
+  }
+  let repaired = 0
+  if (final.metrics?.some(m=>m.repairs?.length)) {
+    const {candidate,count}=repairDraft(doc,final.metrics)
+    if (count) {
+      progress('Memeriksa hasil koreksi kontras dan ukuran teks…')
+      try {
+        const check=readSheetResult(await render(candidate),format.pages)
+        if (safeRevision(final,check) && (final.issues.length || check.score>final.score ||
+            check.metrics.flatMap(m=>m.repairs||[]).length < final.metrics.flatMap(m=>m.repairs||[]).length)) {
+          doc=candidate
+          final=check
+          repaired=count
+          status='refined'
+        }
+      } catch { /* The already verified version remains authoritative. */ }
+    }
+  }
   requireValid(!final.issues.length,'Hasil masih bermasalah setelah revisi. Coba ringkas brief atau gunakan referensi lain.')
   const missing=checkCopy(doc,brief)
-  const report = { style:plan.style, measured, strategy:plan.strategy, domain:brief.domain, comparison, missing, critique, status, applied, before:before.score, after:final.score }
+  const report = { style:plan.style, measured, strategy:plan.strategy, domain:brief.domain, comparison, missing, critique, status, applied, repaired, before:before.score, after:final.score }
   doc.meta = { reference: report }
-  if (compare) doc.meta.studies=docs.map((d,i)=>options[i].key===comparison.winner?structuredClone(doc.artboards[0]):d.artboards[0])
-  const summary = [format.deck ? format.pages+' slide' : 'Poster', '· QA '+before.score+' → '+final.score+'.',
-    status==='refined' ? applied+' elemen disempurnakan.' : status==='rejected' ? 'Revisi tidak lolos pemeriksaan, versi awal dipertahankan.' : 'Versi awal dipertahankan.',
+  if (compare) {
+    const chosen=comparison.table.find(r=>r.key===comparison.winner)
+    chosen.initialIssues=chosen.issues
+    chosen.initialQa=chosen.qa
+    chosen.issues=final.issues.length
+    chosen.qa=final.score
+    doc.meta.studies=docs.map((d,i)=>options[i].key===comparison.winner?structuredClone(doc.artboards[0]):d.artboards[0])
+  }
+  if (compare && format.pages>1) doc.meta.studyPages=docs.map((d,i)=>structuredClone(
+    (options[i].key===comparison.winner?doc:d).artboards.slice(1)))
+  const summary = [format.deck ? format.pages+' slide' : 'Poster', '· QA render '+before.score+' → '+final.score+'.',
+    status==='refined' ? (applied+repaired)+' penyesuaian diterapkan.' : status==='rejected' ? 'Revisi tidak lolos pemeriksaan, versi awal dipertahankan.' : 'Versi awal dipertahankan.',
     missing.length?'Cek materi yang belum cocok: '+missing.join(', ')+'.':'',
     comparison?'Pilihan '+comparison.winner+' dari 3 konsep.':'', critique || plan.style.composition].filter(Boolean).join(' ')
   return { doc, report, summary }

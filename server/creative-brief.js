@@ -59,7 +59,9 @@ export function creativeBrief(prompt,format) {
     text.match(/\b(?:ajak|undang|promosikan|tawarkan|minta|yakinkan|dorong|jelaskan|bandingkan|perkenalkan|umumkan|luncurkan|dapatkan|presentasikan|kenalkan|ajukan)\b[^.;\n]{1,120}/i)?.[0]
   const [,domain,motif,priority]=profiles.find(([re])=>re.test(text)) ||
     [null,'editorial','fold','Choose one focal idea specific to the subject.']
-  const source=text.split(/(?:materi|isi|copy|data)\s*:\s*/i).at(-1).replace(/\b\d+\s*(?:slide|halaman)\b/gi,'')
+  const source=text.split(/(?:materi|isi|copy|data)\s*:\s*/i).at(-1)
+    .replace(/\b\d+\s*(?:slides?|halaman)\b/gi,' ')
+    .replace(/\b(?:slides?|halaman)\s*(?:ke[- ]?)?\d{1,2}\b(?![.,]\d|%)/gi,' ')
   const facts=[...new Set(source.match(/(?:Rp\s*)?\d+(?:[.,:]\d+)*(?:\s*(?:juta|ribu|miliar|unit|km|%))?/gi)||[])].slice(0,32)
   const {roles,visual,palette}=industryDirection(domain,format.pages)
   return {domain,motif,priority,title,audience,objective,facts,visual,palette,

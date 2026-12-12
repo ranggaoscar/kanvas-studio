@@ -509,7 +509,7 @@ const ALAT = [
       const ids = inputIds === undefined ? null : pilihId(boards, inputIds, 'artboard_ids')
       const selected = ids ? boards.filter(ab => ids.has(ab.id)) : boards
       if (mode === 'fast_qa') return [teks(formatQaReport(f, fastQa({ artboards: selected }), mode))]
-      const limit = mode === 'sheet' && doc.meta?.compare && !a.max_images ? 8 : max
+      const limit = mode === 'sheet' && doc.meta?.compare && !a.max_images ? 18 : max
       const chosen = mode === 'full' || mode === 'sheet' ? selected.slice(0, limit) : selected
       const largest = chosen.reduce((n, ab) => Math.max(n, ab.w || 0, ab.h || 0), 1)
       const s = await studio()
@@ -518,7 +518,7 @@ const ALAT = [
       if (!r.ok) return [teks('Render failed: ' + r.error)]
       if (mode === 'sheet') return [
         teks(JSON.stringify({ score: r.skor, issues: r.masalah, suggestions: r.saran, pages: chosen.length,
-          metrics:r.metrik.map(({id,skor,issues})=>({id,skor,issues})) })),
+          metrics:r.metrik.map(({id,skor,issues,repairs})=>({id,skor,issues,...(repairs?.length?{repairs}:{})})) })),
         { type: 'image', data: r.hasil[0].data.split(',')[1], mimeType:'image/jpeg' }
       ]
       const isi = [teks(formatQaReport(f, r, mode))]
