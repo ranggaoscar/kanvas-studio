@@ -353,6 +353,48 @@ test('Floating Prompt Bar is hidden on Hermes Desktop host and visible with BYOK
   }
 })
 
+test('Instant mode stays local, creates new documents and never forwards an attachment without Vision consent', async () => {
+  const requests = []
+  const upstream = createServer(async (req, res) => {
+    let payload = ''
+    for await (const chunk of req) payload += chunk
+    requests.push(JSON.parse(payload))
+    res.end(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }))
+  })
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const { server, url } = await mulaiStudio({ port: 0, diam: true })
+  const post = (path, data) => httpReq(url + '/api/chat' + path, { method: 'POST', headers: H, body: JSON.stringify(data) })
+  const chat = async payload => parseSseEvents((await post('', payload)).body).at(-1).data
+  try {
+    await post('/config', { provider: 'custom', baseUrl: '', model: '', clearApiKey: true })
+    const brief = { prompt: 'Bulan,Unit\nJan,32\nFeb,60', mode: 'deck' }
+    const first = await chat(brief)
+    assert.equal(first.type, 'done')
+    assert.equal(first.qa.issues, 0)
+    assert.equal(JSON.parse(readFileSync(join(TEST_HOME, first.file))).artboards.length, 4)
+    await post('/config', { provider: 'custom', baseUrl: 'http://127.0.0.1:' + upstream.address().port, model: 'mock-vision' })
+    const next = await chat({ ...brief, file: first.file })
+    assert.equal(next.type, 'done')
+    assert.notEqual(first.file, next.file)
+    assert.equal(requests.length, 0)
+    const preview = 'data:image/jpeg;base64,/9j/2Q=='
+    const payload = { prompt: 'Gunakan warna ini', attachments: [{ name: 'ref.jpg', base64: '/9j/2Q==', preview, accent: '#FB8822', aspect: 1.2 }] }
+    assert.equal((await chat(payload)).type, 'done')
+    assert.equal(typeof requests[0].messages.at(-1).content, 'string')
+    assert.ok(!JSON.stringify(requests[0]).includes(preview))
+    assert.equal((await chat({ ...payload, vision: true })).type, 'done')
+    const [msg, img] = requests[1].messages.at(-1).content
+    assert.match(msg.text, /#FB8822/)
+    assert.equal(img.image_url.url, preview)
+    payload.attachments[0].preview = 'https://example.invalid/remote.jpg'
+    assert.equal((await chat({ ...payload, vision: true })).type, 'error')
+    assert.equal(requests.length, 2)
+  } finally {
+    upstream.close()
+    server.close()
+  }
+})
+
 test.after(() => {
   rmSync(TEST_HOME, { recursive: true, force: true, maxRetries: 5 })
 })

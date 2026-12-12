@@ -8,6 +8,8 @@ import { buildDataVizElement, tonalSeries } from './dataviz.js'
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
 import { TOKEN_PRESETS, mergeTokens } from './tokens.js'
+import { printMark, printTheme, soundWaves } from './illustration.js'
+import { ART_PALETTES, subjectArt, artPlate } from './art-series.js'
 
 export { analyzeTabularData }
 
@@ -1093,7 +1095,7 @@ export function buildPresentationDoc({
     const palette = customAccent ? { ...basePalette, accent: customAccent } : basePalette
     const accent = palette.accent, rule = palette.rule || palette.muted
     const inkAccent = ensureTextContrast(ensureTextContrast(accent, palette.surface || palette.bg, 4.7), palette.bg, 4.7)
-    const vizTheme = { ...palette, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
+    const vizTheme = { ...palette, accentInk: inkAccent, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
     const branded = brand?.colors && !tema
     const cinematic = dark && (!branded || contrastInk(palette.bg) === '#FFFFFF')
     const bg = cinematic ? { warna: [branded ? tint(palette.bg, '#000000', .5) : DECK_SHADOWS[themeId], palette.bg], sudut: 128 } : palette.bg
@@ -1128,7 +1130,9 @@ export function buildPresentationDoc({
       const photo = type === 'cover' && sl.imageSrc
       const mockupFrame = photo && ['browser', 'device'].includes(sl.imageFrame) ? sl.imageFrame : null
       const edge = Math.round(W * .48)
-      const copyW = mockupFrame ? Math.round(cw * .43) : (photo ? edge - mx - 54 : Math.round(cw * .73))
+      const bars = !photo && Array.isArray(sl.coverSeries) && sl.coverSeries.length >= 2 && sl.coverSeries.length <= 8 &&
+        sl.coverSeries.every(v => Number.isFinite(v) && v >= 0) && Math.max(...sl.coverSeries) > 0 ? sl.coverSeries : null
+      const copyW = mockupFrame ? Math.round(cw * .43) : (photo ? edge - mx - 54 : Math.round(cw * (bars || sl.illustration ? .54 : .73)))
       if (mockupFrame) {
         const slotX = mx + copyW + 56, slotW = W - mx - slotX
         const aspect = Number(sl.imageAspect) || (sl.imageWidth && sl.imageHeight ? Number(sl.imageWidth) / Number(sl.imageHeight) : (mockupFrame === 'device' ? 0.5 : 1.6))
@@ -1157,6 +1161,25 @@ export function buildPresentationDoc({
       } else {
         if (photo) {
           els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed cover photo', x: edge, y: 0, w: W - edge, h: H, src: photo, fit: 'cover', radius: 0, dekoratif: true })
+        } else if (bars) {
+          const peak = Math.max(...bars), step = Math.floor(cw * .39 / bars.length)
+          const base = H - my - 128
+          bars.forEach((v, i) => {
+            if (!v) return
+            const h = Math.round(H * .59 * v / peak)
+            els.push({ tipe: 'kotak', nama: 'Data ' + (i + 1), x: W - mx - (bars.length - i) * step,
+              y: base - h, w: step - 12, h, fill: v === peak ? inkAccent : palette.text, opacity: v === peak ? 1 : .24 + .48 * i / bars.length })
+          })
+        } else if (sl.illustration) {
+          const theme = printTheme(String(sl.illustration))
+          const size = Math.round(Math.min(H * .65, cw * .4))
+          const rect = { x: W - mx - size, y: Math.round((H - size) / 2), w: size, h: size }
+          const art = subjectArt(String(sl.illustration))
+          if (art) artPlate((nama, tipe, props) => els.push({ nama, tipe, ...props }), rect, art,
+            { ...ART_PALETTES[art], ink: palette.text, bg: palette.bg, accent: inkAccent }, theme.seed)
+          else if (theme.music) els.push({ ...rect, tipe: 'path', nama: 'Frekuensi', vb: [1000, 500], d: soundWaves(theme.seed),
+            fill: null, garis: { warna: inkAccent, tebal: 4 } })
+          else printMark((nama, tipe, props) => els.push({ nama, tipe, ...props }), rect, theme, inkAccent, palette.bg)
         } else {
           const markW = Math.round(cw * .19), markH = Math.round(H * .57)
           els.push({ tipe: 'path', nama: 'Section mark', x: W - mx - markW, y: Math.round(H * .20), w: markW, h: markH, vb: [100, 180], d: 'M1 179V61Q1 1 99 1V179Z M17 179V72Q17 26 80 18V179Z', fill: accent })
@@ -1165,7 +1188,7 @@ export function buildPresentationDoc({
         if (sl.eyebrow) els.push({ id: `${pfx}_ey`, tipe: 'teks', x: mx, y: logoSrc ? my + 120 : my + 32, w: copyW, teks: String(sl.eyebrow), font: fonts.mono, ukuran: 20, tebal: 700, kapital: true, spasi: 3, warna: accent, lh: 1.2 })
         els.push({ id: `${pfx}_t`, tipe: 'teks', x: mx, y: Math.round(H * 0.28), w: copyW, teks: String(sl.heading || judul), font: fonts.display, ukuran: 96, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
         if (sl.body || subtitle) {
-          els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.min(copyW, Math.round(cw * .65)), teks: String(sl.body || subtitle), font: fonts.body, ukuran: 32, tebal: 400, warna: palette.muted, lh: 1.45 })
+          els.push({ id: `${pfx}_sub`, tipe: 'teks', x: mx, y: Math.round(H * 0.58), w: Math.min(copyW, Math.round(cw * .65)), teks: String(sl.body || subtitle), font: fonts.body, ukuran: bars ? 40 : 32, tebal: 400, warna: palette.muted, lh: 1.45 })
         }
         const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
         if (meta) {
@@ -1254,6 +1277,41 @@ export function buildPresentationDoc({
       const box = { x: mx, y: bodyTop + 28, w: cw, h: bodyH - 40 }
       if (sl.direction !== 'vertical' && nodes.length >= 2 && nodes.length <= 5) els.push(...compactStepper(nodes, { ...box, palette, fonts, radius }))
       else els.push(buildDataVizElement({ type: 'diagram', theme: vizTheme, nodes, direction: sl.direction || 'horizontal', ...box }, { abBg: palette.bg, brand }))
+    } else if (type === 'outline' && sl.nodes?.length) {
+      pushHeader()
+      const rowH = Math.floor((bodyH - 42) / sl.nodes.length)
+      sl.nodes.forEach((node, i) => {
+        const y = bodyTop + 28 + i * rowH
+        const numW = Math.round(cw * .15), nameW = Math.round(cw * .31)
+        els.push({ tipe: 'kotak', x: mx, y, w: cw, h: 2, fill: rule },
+          { tipe: 'teks', x: mx, y: y + 16, w: numW - 16, teks: String((sl.offset || 0) + i + 1).padStart(2, '0'),
+            font: fonts.display, ukuran: Math.min(136, Math.round(rowH * .64)), tebal: 800, spasi: -4, lh: 1, warna: inkAccent },
+          { tipe: 'teks', x: mx + numW, y: y + 34, w: nameW - 36, teks: String(node.title),
+            font: fonts.display, ukuran: 52, tebal: 700, warna: palette.text, lh: 1.1 },
+          { tipe: 'teks', x: mx + numW + nameW, y: y + 40, w: cw - numW - nameW, teks: String(node.detail),
+            font: fonts.body, ukuran: 34, tebal: 500, warna: palette.text, lh: 1.25 })
+      })
+    } else if (type === 'insight') {
+      pushHeader()
+      const statW = Math.round(cw * .45), start = mx + statW + 54
+      const statY = bodyTop + Math.round(bodyH * .17)
+      const title = String(sl.stat ?? '')
+      const size = Math.min(210, Math.floor(statW / Math.max(1, title.length * .61)))
+      els.push({ tipe: 'teks', nama: 'Angka utama', x: mx, y: statY, w: statW, teks: title,
+        font: fonts.display, ukuran: Math.max(34, size), tebal: 800, warna: inkAccent, lh: 1.05, spasi: -2 })
+      els.push({ tipe: 'teks', nama: 'Periode', x: mx, y: statY + 250, w: statW, teks: String(sl.statLabel || ''),
+        font: fonts.mono, ukuran: 30, warna: palette.text, tebal: 600, lh: 1.2 })
+      const facts = [sl.body, ...(sl.bullets || [])].filter(Boolean).slice(0, 4)
+      const row = Math.min(186, Math.floor((bodyH - 62) / Math.max(1, facts.length)))
+      const first = bodyTop + Math.round((bodyH - facts.length * row) * .43)
+      facts.forEach((fact, i) => {
+        const y = first + row * i, width = W - mx - start
+        els.push({ tipe: 'kotak', x: start, y, w: width, h: 2, fill: i ? rule : accent },
+          { tipe: 'teks', x: start, y: y + 28, w: 62, teks: String(i + 1).padStart(2, '0'), font: fonts.mono,
+            ukuran: 23, tebal: 700, warna: inkAccent },
+          { tipe: 'teks', x: start + 76, y: y + 23, w: width - 76, teks: String(fact), font: fonts.body,
+            ukuran: i ? 31 : 36, tebal: i ? 500 : 700, warna: palette.text, lh: 1.26 })
+      })
     } else if (type === 'spotlight') {
       pushHeader()
       const leftW = Math.round(cw * 0.40), gap = 40, rightX = mx + leftW + gap, rightW = cw - leftW - gap

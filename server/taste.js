@@ -121,7 +121,7 @@ export function tasteHeal(ab, touched, report) {
   })
 }
 
-const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[‍️\u{1F3FB}-\u{1F3FF}\s])+$/u
+const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u200D\uFE0F\u{1F3FB}-\u{1F3FF}\s])+$/u
 
 /** Suggestions for one artboard (strings, prefixed with `label`). */
 export function tasteSaran(ab, label) {

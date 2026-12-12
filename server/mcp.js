@@ -16,6 +16,7 @@ import { fastQa } from './fast-qa.js'
 import { DIRECTIONS, buildArtDirection, listDirectionsSummary } from './design-intelligence.js'
 import { listBrands, getBrand, saveBrand, setDefaultBrand, deleteBrand, importBrandAsset, applyBrandToDoc } from './brand.js'
 import { smartResizeArtboard } from './resize.js'
+import { dataSlides } from './instant.js'
 import { buildCampaignDoc } from './campaign.js'
 import { buildDataVizElement, inferArtboardAccent } from './dataviz.js'
 import { buildPresentationDoc, deckChartOptions } from './presentation.js'
@@ -319,9 +320,11 @@ const ALAT = [
       eyebrow: { type: 'string' },
       details: { type: 'string' },
       points: { type: 'array', items: { type: 'string' } },
-      formats: { type: 'array', items: { type: 'string' }, description: 'Carousel or preset IDs' },
+      formats: { type: 'array', items: { type: 'string' }, description: 'Preset IDs' },
       style: { type: 'string' },
       brand: { type: 'string', description: '"none" skips default' },
+      layout: { type: 'string', enum: ['poster','concepts','explore','kit'] },
+      accent: { type: 'string' }, imageAspect: { type: 'number' },
       logoSrc: { type: 'string' }, imageSrc: { type: 'string' }
     } },
     run: async a => {
@@ -370,19 +373,22 @@ const ALAT = [
       return [teks(`Added ${a.type} dataviz to ${f} (${ab.id}):\n- ${hasil.join('\n- ')}\nTip: run kanvas_view to verify proportions and legibility.`)]
     } },
   { name: 'kanvas_presentation', description: 'Build an editable slide deck.',
-    inputSchema: { type: 'object', required: ['judul', 'slides'], properties: {
+    inputSchema: { type: 'object', required: ['judul'], properties: {
       judul: { type: 'string' },
       subtitle: { type: 'string' }, author: { type: 'string' }, date: { type: 'string' },
       style: { type: 'string' }, gaya: { type: 'string' }, tema: { type: 'string' },
       accent: { type: 'string' },
       brand: { type: 'string', description: '"none" skips default' },
       ukuran: { type: 'string', enum: ['slide', 'slide-16x9', 'slide-4x3'] },
+      data: { type: 'object', description: '{headers,rows} instead of slides' },
+      imageSrc: { type: 'string' },
       slides: { type: 'array', items: { type: 'object' }, description: '{type:cover|agenda|narrative|divider|split|bento|stats|chart|table|timeline|quote|closing,heading?,body?,bullets?,cards?,metrics?,chart?,table?,nodes?,notes?}' }
     } },
     run: async a => {
       const brand = a.brand === 'none' ? null : getBrand(a.brand || undefined)
       if (a.brand && a.brand !== 'none' && !brand) throw new Error(`Brand "${a.brand}" not found.`)
-      const { doc, direction, slideCount } = buildPresentationDoc({ ...a, brand })
+      const slides = a.slides ?? (a.data ? dataSlides(a.data, a) : undefined)
+      const { doc, direction, slideCount } = buildPresentationDoc({ ...a, slides, brand })
       const file = namaFile(a.judul)
       tulisDesain(file, doc); tandaiAgen('kanvas_presentation', file); const url = await bukaStudio(false, file)
       return [teks(`Created presentation: ${file} (${slideCount} slides · direction: ${direction})\n${ringkas(doc)}\nLive studio: ${url}\nNext: kanvas_view to verify Visual QA, or kanvas_export { format: "pptx" } for editable PowerPoint.`)]
@@ -491,24 +497,30 @@ const ALAT = [
       }
       throw new Error('Unknown action: ' + a.action)
     } },
-  { name: 'kanvas_view', description: 'QA; full renders up to 6 PNGs.',
-    inputSchema: { type: 'object', properties: { file: { type: 'string' }, artboard: { type: 'string' }, artboard_ids: stringList, mode: { type: 'string', enum: ['full', 'qa_only', 'fast_qa'] }, max_images: { type: 'integer', minimum: 1, maximum: 6 } } },
+  { name: 'kanvas_view', description: 'QA, PNGs or JPEG sheet.',
+    inputSchema: { type: 'object', properties: { file: { type: 'string' }, artboard: { type: 'string' }, artboard_ids: stringList, mode: { type: 'string', enum: ['full', 'qa_only', 'fast_qa', 'sheet'] }, max_images: { type: 'integer', minimum: 1, maximum: 6 } } },
     run: async a => {
       const f = fileDari(a), doc = bacaDesain(f), boards = doc.artboards || []
       const mode = a.mode ?? 'full', max = a.max_images ?? 6
-      if (!['full', 'qa_only', 'fast_qa'].includes(mode)) throw new Error('Unknown view mode: ' + mode)
+      if (!['full', 'qa_only', 'fast_qa', 'sheet'].includes(mode)) throw new Error('Unknown view mode: ' + mode)
       if (!Number.isInteger(max) || max < 1 || max > 6) throw new Error('max_images must be an integer from 1 to 6.')
       if (a.artboard && a.artboard_ids !== undefined) throw new Error('Give artboard or artboard_ids, not both.')
       const inputIds = a.artboard ? [a.artboard] : a.artboard_ids
       const ids = inputIds === undefined ? null : pilihId(boards, inputIds, 'artboard_ids')
       const selected = ids ? boards.filter(ab => ids.has(ab.id)) : boards
       if (mode === 'fast_qa') return [teks(formatQaReport(f, fastQa({ artboards: selected }), mode))]
-      const chosen = mode === 'full' ? selected.slice(0, max) : selected
+      const limit = mode === 'sheet' && doc.meta?.compare && !a.max_images ? 8 : max
+      const chosen = mode === 'full' || mode === 'sheet' ? selected.slice(0, limit) : selected
       const largest = chosen.reduce((n, ab) => Math.max(n, ab.w || 0, ab.h || 0), 1)
       const s = await studio()
       const filtered = ids || chosen.length < boards.length
       const r = await render(s, { file: f, artboard_ids: filtered ? chosen.map(ab => ab.id) : undefined, mode, format: 'png', skala: Math.min(1, 1400 / largest) })
       if (!r.ok) return [teks('Render failed: ' + r.error)]
+      if (mode === 'sheet') return [
+        teks(JSON.stringify({ score: r.skor, issues: r.masalah, suggestions: r.saran, pages: chosen.length,
+          metrics:r.metrik.map(({id,skor,issues})=>({id,skor,issues})) })),
+        { type: 'image', data: r.hasil[0].data.split(',')[1], mimeType:'image/jpeg' }
+      ]
       const isi = [teks(formatQaReport(f, r, mode))]
       for (const x of r.hasil) isi.push(teks(`Artboard ${x.id} "${x.nama}" ${x.w}×${x.h}:`), { type: 'image', data: x.data.split(',')[1], mimeType: 'image/png' })
       if (selected.length > chosen.length) isi.push(teks(`(${selected.length - chosen.length} more artboards — select them to view)`))

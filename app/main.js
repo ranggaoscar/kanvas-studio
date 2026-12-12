@@ -6,6 +6,9 @@ import { createRoot } from 'react-dom/client'
 import plugin, { engine } from '../desktop/plugin.js'
 import { host, createDocumentAction, createLocalChat } from './host.js'
 import { periksa } from './lint.js'
+import { pptxEntries } from '../server/pptx-core.js'
+import { campaignCaption, reviseCampaign } from '../server/campaign-kit.js'
+import { expandChartsInDoc } from '../server/dataviz.js'
 
 const api = (jalur, body) => fetch('/api/' + jalur, {
   method: body ? 'POST' : 'GET',
@@ -19,7 +22,13 @@ const INFO = await api('info')
 if (!INFO.ok || INFO.build !== __BUILD__) {
   const pesan = !INFO.ok ? 'The Kanvas Studio server did not answer correctly.' : 'Kanvas Studio was just updated, but the running server is an older version. Restart it (stop and run `kanvas` again, or restart the agent that uses the Kanvas MCP).'
   if (window.KANVAS_RENDER) document.getElementById('out').textContent = JSON.stringify({ ok: false, error: pesan })
-  else document.getElementById('app').innerHTML = `<div style="display:grid;place-items:center;height:100%;background:#101634;color:#F3F0E9;font:15px system-ui"><div style="max-width:480px;line-height:1.6"><h2>Restart needed</h2><p>${pesan.replace(/`([^`]+)`/g, '<code>$1</code>')}</p></div></div>`
+  else {
+    const message = pesan.split('`').map((part, i) => i % 2 ? h('code', { key: i }, part) : part)
+    createRoot(document.getElementById('app')).render(
+      h('main', { role: 'alert', style: { display: 'grid', placeItems: 'center', background: '#101634', color: '#F3F0E9', font: '15px system-ui' } },
+        h('section', { style: { maxWidth: 480, lineHeight: 1.6, padding: 24 } },
+          h('h2', null, 'Restart needed'), h('p', null, ...message))))
+  }
   document.title = window.KANVAS_RENDER ? 'DONE' : 'Kanvas Studio · restart needed'
   throw new Error(pesan)
 }
@@ -37,6 +46,9 @@ const files = {
 }
 const ctx = {
   files,
+  campaignCaption,
+  reviseCampaign,
+  pptxEntries: (doc, resolve) => pptxEntries(expandChartsInDoc(doc),resolve),
   documentAction: createDocumentAction(api),
   storage: {
     get: (k, d) => { const v = localStorage.getItem(kunci(k)); return v == null ? d : JSON.parse(v) },
@@ -130,6 +142,28 @@ async function render(p) {
   const cek = periksa(engine.resolveDocTokens(doc), { layoutTeks: engine.layoutTeks, fontStr: engine.fontStr, adaGambar: s => gambarAda.has(s), fontGagal: engine.fontGagal, brand })
   const pilih = doc.artboards, hasil = []
   if (p.get('mode') === 'qa_only') return { ok: true, judul: doc.judul, hasil, ...cek }
+  if (p.get('mode') === 'sheet') {
+    // Keep the complete draft in one bounded Vision image. Run layout and QA
+    // on the original artboards, never on a scaled copy of the scene graph.
+    if (!pilih.length || pilih.length > 8) throw Error('Pilih 1–8 halaman.')
+    const cols = doc.meta?.compare ? 3 : pilih.length === 1 ? 1 : 2, rows = Math.ceil(pilih.length / cols)
+    const cellW = Math.floor(1500 / cols), cellH = Math.floor(1550 / rows)
+    const scale = Math.min(1, ...pilih.flatMap(a => [(cellW - 16) / a.w, (cellH - 16) / a.h]))
+    const w = Math.ceil(Math.max(...pilih.map(a => a.w * scale))) + 16
+    const h = Math.ceil(Math.max(...pilih.map(a => a.h * scale))) + 16
+    const c = document.createElement('canvas')
+    c.width = w * cols
+    c.height = h * rows
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#D6D6D6'
+    ctx.fillRect(0, 0, c.width, c.height)
+    for (const [i, ab] of pilih.entries()) {
+      const page = await engine.gambarAb(ab, scale)
+      ctx.drawImage(page, i % cols * w + 8, Math.floor(i / cols) * h + 8)
+    }
+    hasil.push({ id: 'sheet', nama: 'Review', w:c.width, h:c.height, data:c.toDataURL('image/jpeg', .9) })
+    return { ok:true, judul:doc.judul, hasil, ...cek }
+  }
   if (format === 'pdf') {
     const hal = []
     for (const ab of pilih) {

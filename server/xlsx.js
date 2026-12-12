@@ -26,11 +26,11 @@ export function writeXlsx({sheets}) {
 }
 const attr=(s,k)=>dec(s.match(new RegExp(`(?:^|\\s)${k}=["']([^"']*)["']`))?.[1]||'')
 const texts=s=>[...s.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m=>dec(m[1])).join('')
-function csv(s,accept){let row=[],cell='',quoted=false;for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(quoted&&s[i+1]==='"'){cell+='"';i++}else quoted=!quoted}else if(!quoted&&c===','){row.push(cell);cell='';if(row.length>256)throw Error('Too many columns')}else if(!quoted&&/[\r\n]/.test(c)){if(c==='\r'&&s[i+1]==='\n')i++;row.push(cell);accept(row);row=[];cell=''}else cell+=c}if(quoted)throw Error('Unclosed CSV quote');if(cell||row.length)accept([...row,cell])}
-export function readTabularFile(buf,{format='xlsx',limit=20}={}){
+function csv(s,accept,delimiter=','){let row=[],cell='',quoted=false;for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(quoted&&s[i+1]==='"'){cell+='"';i++}else quoted=!quoted}else if(!quoted&&c===delimiter){row.push(cell);cell='';if(row.length>256)throw Error('Too many columns')}else if(!quoted&&/[\r\n]/.test(c)){if(c==='\r'&&s[i+1]==='\n')i++;row.push(cell);accept(row);row=[];cell=''}else cell+=c}if(quoted)throw Error('Unclosed CSV quote');if(cell||row.length)accept([...row,cell])}
+export function readTabularFile(buf,{format='xlsx',limit=20,delimiter=','}={}){
   if(buf.length>32*1024*1024)throw Error('Input too large');const sheets=[];limit=Math.min(200,Math.max(0,Number(limit)||0))
   function sheet(name){const sh={name,headers:[],rows:[],rowCount:0};sheets.push(sh);let header=false;return row=>{if(row.length>256)throw Error('Too many columns');if(!header){sh.headers=row.map(v=>String(v??''));header=true}else{sh.rowCount++;if(sh.rows.length<limit)sh.rows.push(row)}}}
-  if(format==='csv'){csv(buf.toString('utf8').replace(/^\uFEFF/,''),sheet('CSV'));return {sheets}}
+  if(format==='csv'){csv(buf.toString('utf8').replace(/^\uFEFF/,''),sheet('CSV'),delimiter);return {sheets}}
   const zip=readZip(buf);function xml(n){if(!zip.has(n))throw Error('Missing workbook part: '+n);const s=zip.get(n).toString('utf8');if(/<!DOCTYPE|<!ENTITY/i.test(s))throw Error('DTD not supported');return s}
   const links=new Map();for(const m of xml('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\s([^>]+)>/g)){if(attr(m[1],'TargetMode')==='External')continue;const t=attr(m[1],'Target');links.set(attr(m[1],'Id'),t.startsWith('/')?t.slice(1):posix.normalize('xl/'+t))}
   const strings=zip.has('xl/sharedStrings.xml')?[...xml('xl/sharedStrings.xml').matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g)].map(m=>texts(m[1])):[]

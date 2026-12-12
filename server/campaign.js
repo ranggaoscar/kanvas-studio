@@ -3,6 +3,9 @@
 // YouTube Thumbnail, Web Banner, OG Card) from one brief + Design Intelligence + Brand Kit.
 import { PRESET, normalisasi } from './ops.js'
 import { buildArtDirection, scaleSystem } from './design-intelligence.js'
+import { posterBoard } from './poster.js'
+import { ART_SERIES } from './art-series.js'
+import { buildCampaignKit } from './campaign-kit.js'
 import { resolveLayout } from './layout.js'
 
 const FORMAT_LABELS = {
@@ -294,28 +297,37 @@ export function buildCampaignDoc({
   brief = '',
   headline,
   subhead = '',
-  cta = 'Learn more',
+  cta,
   eyebrow = '',
   details = '',
   points = [],
-  formats = ['ig-feed', 'ig-story', 'banner-web', 'a4'],
+  formats,
   style = '',
   brand = null,
   logoSrc = null,
-  imageSrc = null
+  imageSrc = null, layout = '', accent = '', imageAspect = 0
 } = {}) {
+  if (layout==='kit') {
+    const prompt=brief || [headline||judul,subhead,details,cta && 'CTA: '+cta].filter(Boolean).join('\n')
+    const doc=buildCampaignKit({prompt,brand,theme:style||'auto',product:imageSrc?{src:imageSrc,aspect:imageAspect}:null})
+    return {doc,direction:doc.meta.campaign.domain,formats:doc.artboards.map(a=>a.nama+' ('+a.w+'×'+a.h+')')}
+  }
   if (!headline && !brief) throw new Error('Campaign requires "headline" (or "brief").')
-  const ad = buildArtDirection({ brief: brief || headline, style, format: formats[0] || 'ig-feed', w: 1080, h: 1350, brand })
+  const poster = ['poster', 'concepts', 'explore'].includes(layout)
+  const requested = Array.isArray(formats) && formats.length ? formats : poster ? ['ig-feed'] : ['ig-feed', 'ig-story', 'banner-web', 'a4']
+  const ad = buildArtDirection({ brief: brief || headline, style, format: requested[0] || 'ig-feed', w: 1080, h: 1350, brand })
   const prof = styleProfile(ad.direction, brand)
+  const sampledAccent = /^#[a-f0-9]{6}$/i.test(accent) ? accent : null
   const resolvedLogo = logoSrc || brand?.logos?.[0]?.src || null
   const cfg = {
     direction: ad.direction,
-    palette: ad.palette,
+    imageAspect, branded: !!brand, sampledAccent,
+    palette: sampledAccent ? { ...ad.palette, accent: sampledAccent } : ad.palette,
     fonts: ad.fonts[0],
     prof,
     headline: String(headline || brief).trim(),
     subhead: String(subhead || '').trim(),
-    cta: String(cta || '').trim(),
+    cta: String(cta === undefined && !poster ? 'Learn more' : cta || '').trim(),
     eyebrow: String(eyebrow || brand?.name || '').trim(),
     details: String(details || '').trim(),
     points: Array.isArray(points) ? points.map(String).filter(Boolean) : [],
@@ -323,7 +335,6 @@ export function buildCampaignDoc({
     imageSrc: imageSrc || null
   }
 
-  const requested = Array.isArray(formats) && formats.length ? formats : ['ig-feed', 'ig-story', 'banner-web', 'a4']
   const artboards = []
   let posX = 0
 
@@ -333,6 +344,21 @@ export function buildCampaignDoc({
       const car = buildCarouselArtboards(cfg, artboards.length, posX)
       artboards.push(...car.artboards)
       posX = car.nextX
+    } else if (poster) {
+      const variants = layout === 'explore' ? ART_SERIES : layout === 'concepts' ? ['editorial', 'landscape', 'print'] : ['editorial']
+      let fitError
+      const before = artboards.length
+      for (const variant of variants) {
+        try {
+          const ab = posterBoard(fmt, cfg, artboards.length, posX, variant, PRESET[fmt] || [])
+          artboards.push(ab)
+          posX += ab.w + 160
+        } catch (e) {
+          if (e.code !== 'poster-fit') throw e
+          fitError = e
+        }
+      }
+      if (artboards.length === before) throw fitError
     } else if (PRESET[fmt]) {
       const ab = buildCampaignArtboard(fmt, cfg, artboards.length, posX)
       artboards.push(ab)

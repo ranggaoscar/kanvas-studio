@@ -1,0 +1,4 @@
+# Keep shell entry points executable on Unix after a Windows checkout.
+*.sh text eol=lf
+bin/kanvas.js text eol=lf
+app/dist/* text eol=lf

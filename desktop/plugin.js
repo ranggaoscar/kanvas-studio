@@ -34,7 +34,8 @@ function resetStore() {
     img: {}, menu: null, modal: null, present: null, guides: [], marquee: null, measure: null, rightTab: 'props', ikuti: true, skala: 2, panelKiri: false, panelKanan: true,
     tema: 'terang', documentBusy: false, robot: true, bot: null, sorot: new Set(), muncul: new Set(), botPlan: null, agenTarget: null, propAb: false, film: true, fokus: false,
     chatConfig: null, chatConfigLoaded: false, chatBusy: false, chatDrawerOpen: false, chatDrawerMin: false,
-    chatLog: [], chatHistory: [], chatAbort: null, chatDraft: '', chatAttachments: []
+    chatLog: [], chatHistory: [], chatAbort: null, chatDraft: '', chatAttachments: [],
+    chatVision: false, productPhoto:false, paletteOnly: false, explorePosters: false, campaignTheme:'auto', revision: null, historyFile: null
   })
 }
 resetStore()
@@ -82,8 +83,8 @@ function ubah(fn, gabung) {
   tandaiUbah()
 }
 function tandaiUbah() { S.dirty = true; jadwalSimpan(); emit() }
-function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.undo.pop()); bersihSel(); tandaiUbah() }
-function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.redo.pop()); bersihSel(); tandaiUbah() }
+function undo() { if (!S.undo.length) return; S.revision = null; S.redo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.undo.pop()); bersihSel(); tandaiUbah() }
+function redo() { if (!S.redo.length) return; S.revision = null; S.undo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.redo.pop()); bersihSel(); tandaiUbah() }
 function bersihSel() { S.sel = S.sel.filter(id => cariEl(id)); if (!abById(S.ab)) S.ab = S.doc?.artboards[0]?.id || null }
 
 /* =============== 2. WARNA, TEKS, GAMBAR =============== */
@@ -1141,7 +1142,7 @@ async function buka(path) {
   const gagalBuka = pesan => { S.status = pesan; if (!S.doc) S.fase = 'pilih-file'; S.ctx.storage.remove('file'); host.notify({ kind: 'info', message: pesan }); emit() }
   if (!r.ok) return gagalBuka('Could not open ' + path + ': ' + (r.message || r.error))
   let d; try { d = normalisasi(JSON.parse(r.text)) } catch (e) { return gagalBuka('Design file is damaged (' + path + '): ' + e.message) }
-  Object.assign(S, { doc: d, file: path, sel: [], patchArea: null, ab: d.artboards[0]?.id || null, undo: [], redo: [], dirty: false, edit: null, fase: 'siap' })
+  Object.assign(S, { doc: d, file: path, sel: [], patchArea: null, ab: d.artboards[0]?.id || null, undo: [], redo: [], dirty: false, edit: null, fase: 'siap', revision: null })
   S.lastMtime = r.mtimeMs || (await S.ctx.files.stat(S.folder.id, path)).mtimeMs || 0
   S.ctx.storage.set('file', path)
   emit(); setTimeout(() => fitSemua(), 30); tulisAktif()
@@ -1524,7 +1525,7 @@ function fitKotak(x, y, w, h, coba = 0) {
   const panel = !S.fokus, hasChat = !!aktifChatHost()
   const kiri = panel && S.panelKiri ? 240 : 0, kanan = panel && (S.sel.length || S.propAb) ? 276 : 0
   const atas = panel && hasChat && S.film ? 74 : 0
-  const bawah = panel ? (hasChat ? 124 : S.film ? 96 : 0) : 0
+  const bawah = panel ? (hasChat ? v.w <= 1120 && S.chatDrawerOpen ? 166 : 124 : S.film ? 96 : 0) : 0
   const lw = Math.max(120, v.w - kiri - kanan - m * 2), lh = Math.max(120, v.h - atas - bawah - m * 2)
   S.zoom = Math.max(0.03, Math.min(4, Math.min(lw / w, lh / h)))
   S.pan = { x: kiri + m + (lw - w * S.zoom) / 2 - x * S.zoom, y: atas + m + (lh - h * S.zoom) / 2 - y * S.zoom }
@@ -2032,6 +2033,44 @@ async function simpanBlob(blob, nama, jenis) {
   host.notify({ kind: 'info', message: `Downloading ${nama}` })
 }
 const namaDasar = (ab) => ((S.doc?.judul || 'design') + (ab ? '-' + ab.nama : '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+// Freeze the edited scene for the whole export. Use fixed, local archive
+// names; neither filenames nor ZIP directories are taken from the design.
+async function mediaEkspor(doc) {
+  const images=new Map()
+  for(const a of doc.artboards){
+    await tungguGambar(a)
+    for(const el of a.elemen){
+      if(el.tipe!=='gambar'||el.sembunyi||images.has(el.src)) continue
+      const url=S.img[el.src]?.url
+      const match=typeof url==='string' && url.match(/^data:image\/(jpeg|jpg|png|gif|webp|svg\+xml);base64,(.+)$/i)
+      if(!match) throw Error('Simpan gambar sebagai aset lokal sebelum mengekspor.')
+      const ext=match[1].toLowerCase().replace('jpeg','jpg').replace('svg+xml','svg')
+      images.set(el.src,{ext,buf:Uint8Array.from(atob(match[2]),v=>v.charCodeAt(0)),file:'gambar/asset-'+(images.size+1)+'.'+ext})
+    }
+  }
+  return images
+}
+function pptxLengkap(doc,images) {
+  const entries=S.ctx.pptxEntries(resolveDocTokens(doc),src=>images.get(src))
+  return buatZipStore(entries.map(e=>[e.name,e.data]))
+}
+async function paketKampanye(doc) {
+  if(!doc.artboards.length||doc.artboards.length>30||doc.artboards.some(a=>a.w*a.h>12000000)) throw Error('Ukuran paket terlalu besar.')
+  const images=await mediaEkspor(doc)
+  const files=[['caption.txt',S.ctx.campaignCaption(doc)],['presentasi.pptx',new Uint8Array(await pptxLengkap(doc,images).arrayBuffer())]]
+  for(const [i,a] of doc.artboards.entries()){
+    S.status='Menyiapkan PNG '+(i+1)+' / '+doc.artboards.length
+    emit()
+    const name=String(a.nama||'artboard').toLowerCase().replace(/[^a-z0-9_-]+/g,'-').slice(0,56)
+    const canvas=await gambarAb(a,1)
+    const bytes=new Uint8Array(await (await keBlob(canvas,'image/png')).arrayBuffer())
+    files.push(['png/'+String(i+1).padStart(2,'0')+'-'+name+'.png',bytes])
+    for(const el of a.elemen) if(el.tipe==='gambar' && images.has(el.src)) el.src=images.get(el.src).file
+  }
+  for(const img of images.values()) files.push([img.file,img.buf])
+  files.push(['kampanye.kanvas.json',JSON.stringify(doc,null,1)])
+  return buatZipStore(files,'application/zip')
+}
 async function ekspor(jenis) {
   if (jenis === 'folder') return simpanKeFolder()
   S.menu = null; S.status = 'Exporting…'; emit()
@@ -2064,8 +2103,14 @@ async function ekspor(jenis) {
       await unduhExcel({ doc: S.doc }, namaDasar(null))
     } else if (jenis === 'json') {
       await simpanBlob(new Blob([JSON.stringify(S.doc, null, 1)], { type: 'application/json' }), `${namaDasar(null)}.kanvas.json`, 'Design')
-    } else if (jenis === 'pptx') {
-      await simpanBlob(buatPptxBrowser(S.doc), `${namaDasar(null)}.pptx`, 'PowerPoint Presentation')
+    } else if (jenis === 'pptx' || jenis === 'campaign') {
+      const doc=clone(S.doc), base=namaDasar(null)||'kanvas'
+      if (jenis==='campaign') {
+        await simpanBlob(await paketKampanye(doc),base+'.zip','Paket kampanye')
+      } else {
+        const pptx=S.ctx.pptxEntries?pptxLengkap(doc,await mediaEkspor(doc)):buatPptxBrowser(doc)
+        await simpanBlob(pptx,base+'.pptx','PowerPoint Presentation')
+      }
     } else if (jenis === 'html') {
       await simpanBlob(new Blob([eksporKodeBrowser(ab, 'html')], { type: 'text/html;charset=utf-8' }), `${namaDasar(ab)}.html`, 'HTML')
     } else if (jenis === 'react') {
@@ -2397,7 +2442,7 @@ function hitungQaCepat(doc) {
 }
 
 // Pure browser editable PowerPoint (.pptx, STORE ZIP) & HTML/React code exporters
-function buatZipStore(files) {
+function buatZipStore(files, mime='application/vnd.openxmlformats-officedocument.presentationml.presentation') {
   const enc = new TextEncoder(), crcT = new Uint32Array(256)
   for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); crcT[i] = c >>> 0 }
   const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0 }
@@ -2413,7 +2458,7 @@ function buatZipStore(files) {
   }
   const cLen = centrals.reduce((s, b) => s + b.length, 0), eocd = new Uint8Array(22), ev = new DataView(eocd.buffer)
   ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, cLen, true); ev.setUint32(16, off, true)
-  return new Blob([...locals, ...centrals, eocd], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
+  return new Blob([...locals, ...centrals, eocd], { type: mime })
 }
 function buatPptxBrowser(doc) {
   doc = resolveDocTokens(doc)
@@ -2598,6 +2643,8 @@ function starterChipsKontekstual(chat) {
 }
 
 function tambahLampiranChat(fileList) {
+  if (S.chatBusy) return
+  S.chatVision = S.paletteOnly = S.productPhoto = false
   const okExt = /\.(pdf|xlsx|csv|png|jpe?g|svg)$/i
   const next = [...(S.chatAttachments || [])]
   let ditolak = 0
@@ -2613,8 +2660,16 @@ function tambahLampiranChat(fileList) {
 }
 
 function hapusLampiranChat(id) {
+  S.chatVision = S.paletteOnly = S.productPhoto = false
   S.chatAttachments = (S.chatAttachments || []).filter(x => x.id !== id)
   emit()
+}
+
+function tempelGambarChat(e) {
+  // Spreadsheet clipboard data often carries both a bitmap and TSV. Keep the cells.
+  if (e.clipboardData?.getData('text/plain')?.trim()) return
+  const images = Array.from(e.clipboardData?.files || []).filter(f => /\.(png|jpe?g)$/i.test(f.name))
+  if (images.length) { e.preventDefault(); tambahLampiranChat(images) }
 }
 
 async function muatUlangFileDariChat(file) {
@@ -2641,14 +2696,74 @@ function hentikanChatLokal() {
   if (S.chatAbort) { try { S.chatAbort.abort() } catch {} }
 }
 
-async function kirimChatLokal({ prompt = '', attachments } = {}) {
+async function revisiLokal(chat, prompt) {
+  if (!S.doc || !prompt || S.chatBusy) return
+  const before = S.ab, file = S.file
+  let error = false, reply
+  try {
+    let command = prompt
+    if (S.chatAttachments.length) {
+      const att = S.chatAttachments[0]
+      if (S.chatAttachments.length !== 1 || !/\.(png|jpe?g)$/i.test(att.name) ||
+          !/^(?:ambil|pakai|gunakan|ikuti|ubah|ganti)?\s*(?:warna|aksen|warna aksen)(?:nya)?\s+(?:dari\s+)?(?:foto|gambar|referensi)(?: ini)?[.!]?$/i.test(prompt)) {
+        throw Error('Kirim satu PNG/JPG dengan pesan “ambil warna dari foto” atau lepas lampiran untuk revisi teks.')
+      }
+      S.chatBusy = true
+      emit()
+      const hex = await chat.sampleAccent(att.file)
+      if (file !== S.file || before !== S.ab) return
+      if (!hex) throw Error('Warna tidak terbaca. Coba gambar lain.')
+      command = 'Ubah aksen jadi ' + hex
+    }
+    const cmd = prompt.trim().toLowerCase()
+    if (/^(undo|batalkan|batal|kembalikan|redo|ulangi)$/.test(cmd)) {
+      const forward = /^(redo|ulangi)$/.test(cmd)
+      if (!(forward ? S.redo : S.undo).length) throw Error('Tidak ada langkah yang bisa dikembalikan.')
+      if (forward) redo()
+      else undo()
+      S.revision = null
+      reply = forward ? 'Langkah terakhir diulangi.' : 'Langkah terakhir dibatalkan.'
+    } else {
+      const result = chat.revise(S.doc, {
+        prompt: command, artboard: S.ab, selection: S.sel, previous: S.revision,
+        measure(el, ab) {
+          const tokens = abTokens(ab), layout = layoutTeks(el, tokens)
+          const ctx = mctx()
+          const widths = layout.lines.map(s => ctx.measureText(s).width + (el.spasi || 0) * Math.max(0, s.length - 1))
+          return { h: layout.h, lw: Math.max(...widths) }
+        }
+      })
+      ubah(doc => {
+        doc.artboards = result.doc.artboards
+        S.ab = result.artboard
+        if (before !== S.ab) { S.sel = []; S.propAb = false }
+      })
+      S.revision = result.context
+      reply = result.text
+    }
+    S.lastSnap = 0
+    S.chatDraft = ''
+    S.chatAttachments = []
+    if (before !== S.ab) fitAb(abAktif())
+    tulisAktif()
+  } catch (e) { error = true; reply = e.message }
+  finally { if (S.chatBusy) { S.chatBusy = false; emit() } }
+  S.chatLog = [...S.chatLog.slice(-38), { id: uid('cu'), kind: 'user', text: prompt },
+    { id: uid('cr'), kind: error ? 'error' : 'assistant', text: reply, local: true, file: S.file }]
+  S.chatDrawerOpen = true
+  S.chatDrawerMin = !error
+  emit()
+}
+
+async function kirimChatLokal({ prompt = '', attachments, mode = 'agent', style } = {}) {
   const chat = aktifChatHost()
   if (!chat || S.chatBusy) return false
+  const instant = chat.instant && ['deck','poster','catalog','campaign'].includes(mode)
   const teks = String(prompt ?? S.chatDraft ?? '').trim()
   const lampiran = attachments !== undefined ? attachments : (S.chatAttachments || [])
   if (!teks && !lampiran.length) return false
 
-  if (typeof chat.getConfig === 'function') {
+  if (!instant && typeof chat.getConfig === 'function') {
     await muatChatConfig()
     if (!S.chatConfig?.configured) {
       bukaModalByok({
@@ -2666,12 +2781,10 @@ async function kirimChatLokal({ prompt = '', attachments } = {}) {
   S.agenSibuk = true
   S.chatDrawerOpen = true
   S.chatDrawerMin = false
-  if (prompt === '' || prompt === S.chatDraft) S.chatDraft = ''
-  if (attachments === undefined) S.chatAttachments = []
 
   const userEntry = { id: uid('cu'), kind: 'user', text: teks || 'Proses file lampiran ke kanvas', attachments: lampiran.map(a => a.name) }
   const thinkId = uid('ck')
-  S.chatLog = [...S.chatLog.slice(-40), userEntry, { id: thinkId, kind: 'thinking', text: 'Menghubungi agen desain…' }]
+  S.chatLog = [...S.chatLog.slice(-40), userEntry, { id: thinkId, kind: 'thinking', text: instant ? 'Menyusun desain lokal…' : 'Menghubungi agen desain…' }]
   emit()
 
   const buangThinking = () => { S.chatLog = S.chatLog.filter(x => x.kind !== 'thinking') }
@@ -2680,11 +2793,16 @@ async function kirimChatLokal({ prompt = '', attachments } = {}) {
   try {
     await chat({
       prompt: teks,
+      ...(chat.instant ? { mode, style, vision: !instant && !!S.chatVision, paletteOnly: instant && !!S.paletteOnly,
+        product: mode==='reference' && S.productPhoto,
+        theme: mode==='campaign'?S.campaignTheme:undefined,
+        preferredRoute:mode==='reference'?pilihanKomposisi(S.productPhoto):undefined,
+        explore: mode === 'poster' && S.explorePosters } : {}),
       attachments: lampiran,
       file: S.file,
       artboard: S.ab,
       selection: S.sel,
-      history: S.chatHistory.slice(-10),
+      history: mode === 'agent' && S.historyFile === S.file ? S.chatHistory.slice(-10) : [],
       signal: ac.signal,
       onEvent: ev => {
         if (!ev) return
@@ -2705,9 +2823,17 @@ async function kirimChatLokal({ prompt = '', attachments } = {}) {
           if (ev.file) { updatedCanvas = ev.file; muatUlangFileDariChat(ev.file).catch(() => {}) }
         } else if (ev.type === 'done') {
           buangThinking()
+          if (prompt === '' || prompt === S.chatDraft) S.chatDraft = ''
+          if (attachments === undefined) S.chatAttachments = []
+          S.chatVision = S.paletteOnly = S.productPhoto = false
+          if (instant) S.chatDrawerMin = true
           const replyText = ev.text || (ev.file ? `Selesai memperbarui ${ev.file}.` : 'Selesai.')
           S.chatLog = [...S.chatLog, { id: uid('ca'), kind: 'assistant', text: replyText, file: ev.file || updatedCanvas }]
-          S.chatHistory = [...S.chatHistory.slice(-10), { role: 'user', content: teks || userEntry.text }, { role: 'assistant', content: replyText }]
+          if (mode === 'agent') {
+            const file = ev.file || updatedCanvas || S.file
+            S.chatHistory = [...(S.historyFile === file ? S.chatHistory.slice(-10) : []), { role: 'user', content: teks || userEntry.text }, { role: 'assistant', content: replyText }]
+            S.historyFile = file
+          }
           if (updatedCanvas && ev.file && ev.file !== updatedCanvas) muatUlangFileDariChat(ev.file).catch(() => {})
           emit()
         } else if (ev.type === 'error') {
@@ -2864,7 +2990,8 @@ function AgentProgressDrawer() {
   },
     h('div', { className: 'kv-drawer-head', onClick: () => { S.chatDrawerMin = !S.chatDrawerMin; emit() } },
       h('i', { className: 'kv-drawer-dot ' + dotCls }),
-      h('span', { className: 'kv-drawer-title' }, statusText),
+      h('span', { className: 'kv-drawer-title', role: 'status', title: S.chatLog.at(-1)?.local ? S.chatLog.at(-1).text : undefined },
+        S.chatLog.at(-1)?.local && !S.chatBusy ? S.chatLog.at(-1).text : statusText),
       h('div', { className: 'kv-drawer-act', onClick: e => e.stopPropagation() },
         h('button', { type: 'button', title: S.chatDrawerMin ? 'Perluas progres' : 'Perkecil progres', 'aria-label': S.chatDrawerMin ? 'Perluas progres' : 'Perkecil progres', onClick: () => { S.chatDrawerMin = !S.chatDrawerMin; emit() } }, S.chatDrawerMin ? '▴' : '▾'),
         !S.chatBusy ? h('button', { type: 'button', title: 'Tutup progres', 'aria-label': 'Tutup progres', onClick: () => { S.chatDrawerOpen = false; emit() } }, '✕') : null)),
@@ -2884,14 +3011,80 @@ function AgentProgressDrawer() {
       })) : null)
 }
 
+const MODE_DESAIN = [['deck', 'Deck instan'], ['poster', 'Poster instan'], ['campaign','Kampanye'], ['catalog','Katalog foto'], ['reference','Referensi AI'], ['agent', 'Agen AI']]
+function PilihSeri() {
+  return h('select', { 'aria-label': 'Seri poster', className: 'kv-series', disabled: S.chatBusy,
+    value: S.explorePosters ? 'explore' : 'classic', onChange: e => { S.explorePosters = e.target.value === 'explore'; emit() } },
+    h('option', { value: 'classic' }, 'Editorial, Senja, Cetak'),
+    h('option', { value: 'explore' }, 'Botani, Orbit, Bauhaus'))
+}
+function contohRevisi() {
+  const ab = abAktif()
+  const poster = !S.doc.meta?.campaign && (ab?.meta?.poster || (ab?.id.startsWith('poster') && ab?.elemen.some(e => e.nama === 'judul')))
+  return [
+    { label: 'Ubah judul', prompt: 'Ganti judul jadi ' },
+    { label: 'Ganti latar', prompt: 'Buat latar lebih gelap' },
+    poster ? { label: 'Coba gaya lain', prompt: 'Coba versi ' + (ab?.meta?.poster?.composition === 'orbit' ? 'Botani' : 'Orbit') }
+      : { label: 'Aksen biru', prompt: 'Semua slide, ubah aksen jadi biru' }
+  ]
+}
+const CONTOH_INSTAN = {
+  campaign:[['Contoh peluncuran','Royal Amber\nMarmer biru dengan aksen emas\nGaleri Senayan · Sabtu, 12 Juni\nCTA: Jadwalkan kunjungan'],
+    ['Contoh acara','Suara Kota\nJazz di ruang terbuka\nBandung · 18 Juli 2027\nCTA: Pesan tiket']],
+  catalog:[['Contoh 2 foto','Koleksi marmer\nCalacatta Gold | Putih dengan urat keemasan\nGuci Black | Hitam dengan urat terang\nCTA: Pilih sampel untuk ditinjau']],
+  reference: [['Contoh poster','Buat poster “Malam Kriya” dengan gaya referensi. 12 April · Bandung. Masuk gratis.'],
+    ['Contoh slide','Buat 3 slide untuk lokakarya keramik. Judul, proses membentuk tanah liat, lalu tahap pengeringan. Ikuti gaya visual referensi.']],
+  deck: [['Contoh data', 'Pesanan semester pertama\nBulan,Pesanan\nJan,320\nFeb,465\nMar,410\nApr,580\nMei,540\nJun,720'],
+    ['Aktual vs target', 'Penjualan semester pertama\nBulan,Aktual,Target\nJan,320,380\nFeb,465,420\nMar,410,475\nApr,580,530\nMei,540,600\nJun,720,750'],
+    ['Contoh poin', 'Pembukaan gerai baru\nLokasi: Survei tiga ruko di Bandung\nTim: Jadwalkan pelatihan barista\nPromosi: Siapkan undangan pembukaan']],
+  poster: [['Contoh acara', 'Pasar Rupa\n12–13 Desember 2026\nTaman Budaya, Bandung\nCTA: Masuk gratis'],
+    ['Contoh produk', 'Kopi Sore\nKopi susu gula kelapa\nSetiap Jumat, 15.00–18.00\nCTA: Pesan di kedai']]
+}
+const petunjukInstan = mode => mode === 'reference' ? 'Tulis tujuan, audiens dan isi poster atau 1–6 slide. Gambar acuan opsional.'
+  : mode === 'campaign' ? 'Judul kampanye\nPesan utama\nDetail (opsional)\nCTA: Pesan sekarang'
+  : mode === 'catalog' ? 'Judul katalog, lalu satu baris per foto sesuai urutan. Nama | Deskripsi | Harga. Baris terakhir opsional, CTA: Pesan sampel.'
+  : mode === 'deck' ? 'Tempel tabel Excel atau tulis judul dan poin per baris.'
+  : mode === 'poster' ? 'Judul di baris pertama, lalu subjudul, detail dan CTA.' : ''
+
+function OpsiGambar({ mode }) {
+  if (mode==='campaign') return h(Fragment,null,
+    h('select',{'aria-label':'Gaya kampanye',value:S.campaignTheme,disabled:S.chatBusy,onChange:e=>{S.campaignTheme=e.target.value;emit()}},
+      [['auto','Sesuai industri'],['editorial','Editorial'],['graphic','Grafis'],['night','Malam']].map(([v,l])=>h('option',{key:v,value:v},l))),
+    h('span',null,'10 desain · 1 foto opsional · tanpa AI'))
+  if (mode==='catalog') return h('span',null,'1–6 PNG/JPG · maks. 8 MiB per foto · tanpa AI')
+  if (mode !== 'reference' && !S.chatAttachments.some(a => /\.(png|jpe?g)$/i.test(a.name))) return null
+  const vision = mode === 'agent' || mode === 'reference'
+  const key = vision ? 'chatVision' : 'paletteOnly'
+  return h(Fragment,null,
+    mode==='reference' && S.chatAttachments.length===1 ? h('select',{className:'kv-series','aria-label':'Fungsi foto',disabled:S.chatBusy,
+      value:S.productPhoto?'product':'style', onChange:e=>{S.productPhoto=e.target.value==='product';S.chatVision=false;emit()}},
+      h('option',{value:'style'},'Acuan gaya saja'),h('option',{value:'product'},'Pasang foto produk asli')):null,
+    h('label', { className: 'kv-image-choice' },
+    h('input', { type: 'checkbox', checked: !!S[key], disabled: S.chatBusy, onChange: e => { S[key] = e.target.checked; emit() } }),
+    mode === 'reference' ? 'Kirim brief, pratinjau dan 3 konsep ke Vision · 2 panggilan' :
+      vision ? 'Vision · kirim pratinjau ke model AI' : 'Ambil warna saja, tanpa memasang foto'))
+}
+
+function LampiranChat() {
+  return S.chatAttachments?.length ? h('div', { className: 'kv-pb-atts' },
+    S.chatAttachments.map(a => h('span', { key: a.id, className: 'kv-pb-pill' },
+      h('i', null, ikonLampiran(a.name)),
+      h('b', { title: a.name }, a.name),
+      a.size ? h('em', null, formatUkuranFile(a.size)) : null,
+      h('button', { type: 'button', disabled: S.chatBusy, 'aria-label': 'Hapus lampiran ' + a.name, onClick: () => hapusLampiranChat(a.id) }, '×')))) : null
+}
+
 function FloatingPromptBar() {
   const chat = aktifChatHost()
+  const [mode, setMode] = useState(chat?.revise && (!S.chatConfig?.configured || S.doc?.artboards?.[0]?.meta?.poster) ? 'revise' : 'agent')
   const fileRef = useRef(null), taRef = useRef(null)
   const [drag, setDrag] = useState(false)
   if (!chat) return null
 
-  const chips = starterChipsKontekstual(chat)
-  const showChips = !S.chatBusy && !S.chatLog.length && !S.chatDraft.trim() && !(S.chatAttachments || []).length
+  const revise = mode === 'revise'
+  const modes = chat.revise ? [['revise', 'Revisi lokal'], ...MODE_DESAIN] : MODE_DESAIN
+  const chips = revise ? contohRevisi() : CONTOH_INSTAN[mode]?.map(([label, prompt]) => ({ label, prompt })) || starterChipsKontekstual(chat)
+  const showChips = !S.chatBusy && (revise || !S.chatLog.length) && !S.chatDraft.trim() && !(S.chatAttachments || []).length
   const cfg = S.chatConfig
   const hasSettings = typeof chat.getConfig === 'function' || typeof chat.openSettings === 'function'
   const settingsTitle = cfg?.configured
@@ -2910,7 +3103,10 @@ function FloatingPromptBar() {
   const kirim = () => {
     if (S.chatBusy) return
     if (!S.chatDraft.trim() && !(S.chatAttachments || []).length) return
-    kirimChatLokal({ prompt: S.chatDraft })
+    if (revise) revisiLokal(chat, S.chatDraft.trim() || 'Ambil warna dari foto')
+    else kirimChatLokal({ prompt: S.chatDraft, mode }).then(ok => {
+      if (ok && chat.revise && mode !== 'agent' && S.chatLog.at(-1)?.kind !== 'error') setMode('revise')
+    })
     setTimeout(() => autoResize(taRef.current), 20)
   }
 
@@ -2927,31 +3123,37 @@ function FloatingPromptBar() {
       onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setDrag(false) },
       onDrop: e => { e.preventDefault(); setDrag(false); tambahLampiranChat(e.dataTransfer.files) }
     },
-      (S.chatAttachments || []).length ? h('div', { className: 'kv-pb-atts' },
-        S.chatAttachments.map(a => h('span', { key: a.id, className: 'kv-pb-pill' },
-          h('i', null, ikonLampiran(a.name)),
-          h('b', { title: a.name }, a.name),
-          a.size ? h('em', null, formatUkuranFile(a.size)) : null,
-          h('button', { type: 'button', 'aria-label': 'Hapus lampiran ' + a.name, onClick: () => hapusLampiranChat(a.id) }, '×')))) : null,
+      h(LampiranChat),
+      chat.instant ? h('div', { className: 'kv-instant-row' },
+        h('select', { value: mode, 'aria-label': 'Mode desain', disabled: S.chatBusy, onChange: e => { setMode(e.target.value); S.chatVision = false } },
+          modes.map(([k, label]) => h('option', { key: k, value: k }, label))),
+        revise ? h(Fragment, null,
+          h('span', null, 'Hal. ' + (S.doc.artboards.findIndex(a => a.id === S.ab) + 1) + (S.sel.length ? ' · ' + S.sel.length + ' pilihan' : '')),
+          h('button', { type:'button', className:'kv-rev-back', disabled: !S.undo.length, onClick: () => revisiLokal(chat, 'Undo') }, 'Undo'),
+          h('button', { type:'button', className:'kv-rev-back', disabled: !S.redo.length, onClick: () => revisiLokal(chat, 'Redo') }, 'Redo'))
+          : mode === 'reference' ? h('span', null, 'File baru · acuan opsional') : mode !== 'agent' ? h('span', null, 'File baru · tanpa AI') : null,
+        mode === 'poster' ? h(PilihSeri) : null,
+        !revise ? h(OpsiGambar, { mode }) : null) : null,
       h('div', { className: 'kv-pb-row' },
         h('input', {
           ref: fileRef, type: 'file', hidden: true, multiple: true,
-          accept: '.pdf,.xlsx,.csv,.png,.jpg,.jpeg,.svg',
+          accept: revise || mode==='catalog' || mode==='reference' || mode==='campaign' ? '.png,.jpg,.jpeg' : '.pdf,.xlsx,.csv,.png,.jpg,.jpeg,.svg',
           'aria-label': 'Lampirkan PDF, Excel, CSV, atau gambar',
           onChange: e => { tambahLampiranChat(e.target.files); e.target.value = '' }
         }),
         h('button', {
           type: 'button', className: 'kv-pb-add',
-          title: 'Lampirkan PDF, Excel, CSV, atau gambar',
+          title: revise ? 'Ambil warna aksen dari gambar' : 'Lampirkan PDF, Excel, CSV, atau gambar',
           'aria-label': 'Lampirkan file',
           disabled: S.chatBusy,
           onClick: () => fileRef.current?.click()
         }, '+'),
         h('textarea', {
           ref: taRef, rows: 1, className: 'kv-pb-input',
+          onPaste: tempelGambarChat,
           value: S.chatDraft,
           disabled: S.chatBusy,
-          placeholder: S.chatBusy ? 'Agen AI sedang bekerja…' : 'Minta AI desain, edit, atau impor…',
+          placeholder: S.chatBusy ? 'Sedang bekerja…' : revise ? S.chatAttachments.length ? 'Ambil warna dari foto' : 'Misalnya, “Poster 2, kecilkan judul 10%”' : petunjukInstan(mode) || 'Minta AI desain, edit, atau impor…',
           onChange: e => { S.chatDraft = e.target.value; autoResize(e.target); emit() },
           onKeyDown: e => {
             e.stopPropagation()
@@ -3596,7 +3798,7 @@ function PilihFont({ nilai, set, gagal }) {
     h('input', { list: 'kv-font-populer', value: v, spellCheck: false, onChange: e => { setV(e.target.value); if (FONT_POPULER.includes(e.target.value)) pakai(e.target.value) },
       onBlur: e => pakai(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); pakai(e.target.value) } }, style: { fontFamily: `"${namaFont(v)}", sans-serif` } }),
     h('datalist', { id: 'kv-font-populer' }, FONT_POPULER.map(f => h('option', { key: f, value: f }))),
-    gagal ? h('i', { className: 'kv-fgagal' }, `"${nilai}" is not on Google Fonts, a fallback font is used`) : null)
+    gagal ? h('i', { className: 'kv-fgagal' }, `"${nilai}" could not be loaded. Check your connection and the font name.`) : null)
 }
 function SelF({ label, nilai, set, opsi }) {
   return h('label', { className: 'kv-f' }, h('span', null, label), h('select', { value: nilai ?? '', onChange: e => set(e.target.value) }, opsi.map(o => h('option', { key: String(o.v ?? o), value: o.v ?? o }, o.l ?? o))))
@@ -3815,6 +4017,99 @@ function MenuQa({ qa }) {
     (qa.masalah.length || qa.saran.length) ? h('button', { className: 'kv-kirim', onClick: kirimQa }, 'Send QA fixes to agent') : null)
 }
 
+function pilihanKomposisi(product) {
+  try { return S.ctx.storage.get(product?'productTreatment':'artTreatment',null) } catch { return null }
+}
+function StudiKonsep({ study, close }) {
+  const row = study.reference.comparison
+  const [favorite, saveFavorite]=useState(()=>pilihanKomposisi(row.product))
+  const types=row.product?{A:'Katalog',B:'Kontras',C:'Bingkai'}:{A:'Ilustrasi asli',B:'Tata ulang',C:'Motif grafis'}
+  function remember(route) {
+    const key=row.product?'productTreatment':'artTreatment'
+    try {
+      if (route) S.ctx.storage.set(key,route)
+      else S.ctx.storage.remove(key)
+      saveFavorite(route)
+    } catch { host.notify?.({kind:'info',message:'Preferensi tidak dapat disimpan di browser ini.'}) }
+  }
+  const grid = useRef(null)
+  const [width, resize] = useState(84)
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      resize(Math.max(32, Math.min(204, Math.floor((entry.contentRect.width - 14) / 3) - 9)))
+    })
+    observer.observe(grid.current)
+    return () => observer.disconnect()
+  }, [])
+  const [choice, select] = useState(Math.max(0, 'ABC'.indexOf(row.winner)))
+  const labels = ['Hierarki','Komposisi','Tipografi','Warna','Orisinalitas','Relevansi','Detail']
+  const selected = row.table[choice]
+  const add = () => {
+    if (S.doc.meta !== study || selected.issues) return
+    const ab = study.studies[choice]
+    const x = Math.max(...S.doc.artboards.map(a => a.x + a.w)) + 160
+    const copy = { ...clone(ab), id:uid('a'), x, nama:'Konsep ' + selected.key, elemen:klonPohon(ab.elemen) }
+    S.modal = null
+    S.sel = []
+    S.ab = copy.id
+    S.propAb = false
+    ubah(doc => doc.artboards.push(copy))
+    fitAb(copy)
+    tulisAktif()
+  }
+  return h('div',{className:'kv-studies', onKeyDown:e=>{e.stopPropagation(); if(e.key==='Escape')close()}},
+    h('p',null,study.reference.strategy?.objective || 'Bandingkan komposisi pembuka.'),
+    h('div',{className:'kv-study-grid',ref:grid},study.studies.map((ab,i)=>{
+      const {key,taste,issues,route}=row.table[i]
+      return h('button',{key,type:'button','aria-pressed':choice===i,onClick:()=>select(i),autoFocus:key===row.winner},
+        h('span',{className:'kv-study-thumb'},h(Thumb,{ab,lebar:width})),
+        h('strong',null,key, key===row.winner?row.personalized?' · Favorit':row.ranked?' · Pilihan AI':' · Terpilih':''),
+        route?h('span',null,types[route]):null,
+        h('span',null,issues?'Perlu koreksi':taste==null?'Belum dinilai':taste+' / 100'))
+    })),
+    selected.scores ? h('div',{className:'kv-study-scores'}, labels.map((label,i)=>h('span',{key:label},label,' ',h('strong',null,selected.scores[i])))) : null,
+    h('p',null,'Skor AI per aspek 0–10. Salinan menjadi halaman baru tanpa memakai kredit.'),
+    selected.route?h('div',{className:'kv-study-choice'},
+      h('label',null,h('input',{type:'checkbox',checked:favorite===selected.route,disabled:!!selected.issues,onChange:e=>remember(e.target.checked?selected.route:null)}),
+        'Utamakan '+types[selected.route]+' bila skor berdekatan'),
+      h('small',null,'Tersimpan di browser untuk ruang kerja ini. '+(favorite?'Favorit saat ini · '+types[favorite]:'Opsional.')),
+      favorite?h('button',{type:'button',className:'kv-ghost',onClick:()=>remember(null)},'Lupakan favorit'):null):null,
+    h('div',{className:'kv-mact'},h(Button,{variant:'secondary',size:'sm',onClick:close},'Tutup'),
+      h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:add},'Tambah salinan '+selected.key)))
+}
+function bukaStudi() {
+  const study=S.doc.meta
+  S.modal={judul:'Bandingkan tiga konsep',tanpaAksi:true,study:true,
+    konten:h(StudiKonsep,{study,close:()=>{S.modal=null;emit()}})}
+  emit()
+}
+function EditKampanye({doc}) {
+  const [copy,setCopy]=useState(doc.meta.campaign.copy)
+  const [error,setError]=useState('')
+  const apply=event=>{
+    event.preventDefault()
+    try{
+      if(S.doc!==doc)throw Error('Dokumen berubah. Buka ulang editor kampanye.')
+      const {draft,changed,skipped}=S.ctx.reviseCampaign(doc,copy,(el,ab)=>{
+        const t=abTokens(ab),l=layoutTeks(el,t)
+        return {h:l.h,lw:Math.max(...l.lines.map(teks=>lebarAlami({...el,teks},t)))}
+      })
+      S.modal=null
+      ubah(d=>Object.assign(d,draft))
+      S.lastSnap=0
+      host.notify({kind:'info',message:changed+' layer diperbarui'+(skipped?' · '+skipped+' dilewati':'')})
+    }catch(e){setError(e.message)}
+  }
+  return h('form',{className:'kv-kit-edit',onSubmit:apply},
+    h('p',null,'Terapkan ke semua ukuran. Teks terkunci atau yang sudah kamu edit terpisah akan dilewati.'),
+    [['title','Judul',66],['subtitle','Pesan utama',115],['details','Detail',125],['cta','Ajakan',58]].map(([key,label,maxLength])=>
+      !doc.meta.campaign.copy[key]?null:h('label',{key},label,h('input',{value:copy[key],required:true,maxLength,
+        autoFocus:key==='title',onChange:e=>setCopy({...copy,[key]:e.target.value})}))),
+    error?h('span',{role:'alert'},error):null,
+    h('div',{className:'kv-mact'},
+      h('button',{className:'kv-ghost',type:'button',onClick:()=>{S.modal=null;emit()}},'Batal'),
+      h('button',{className:'kv-ghost',type:'submit'},'Terapkan ke semua')))
+}
 function Atas({ diPane } = {}) {
   const qa = hitungQaCepat(S.doc), br = brandAktif()
   const qaCls = qa.masalah.length || qa.skor < 65 ? 'err' : qa.skor < 85 ? 'warn' : 'ok'
@@ -3822,6 +4117,15 @@ function Atas({ diPane } = {}) {
     h('div', { className: 'kv-brand' }, h(Logo), h('span', null, 'Kanvas Studio')),
     h('select', { className: 'kv-file', value: S.file || '', onChange: e => buka(e.target.value) }, S.files.map(f => h('option', { key: f, value: f }, f.replace(/\.kanvas\.json$/i, '')))),
     h('button', { className: 'kv-ib', title: 'Home', onClick: () => { S.fase = 'pilih-file'; emit() } }, '＋'),
+    S.doc.meta?.campaign && S.ctx.pptxEntries ? h('button',{className:'kv-ghost kv-study-open',onClick:()=>ekspor('campaign'),title:'PNG, PowerPoint, caption dan file Kanvas'},'ZIP kampanye') : null,
+    S.doc.meta?.campaign?.copy && S.ctx.reviseCampaign ? h('button',{className:'kv-ghost',onClick:()=>{
+      S.modal={judul:'Edit kampanye',tanpaAksi:true,konten:h(EditKampanye,{doc:S.doc})}
+      emit()
+    }},'Edit kampanye') : null,
+    Array.isArray(S.doc.meta?.studies) && S.doc.meta.studies.length===3 && Array.isArray(S.doc.meta.reference?.comparison?.table) && S.doc.meta.reference.comparison.table.length===3 &&
+      S.doc.meta.studies.every(a=>a?.w>0 && a.h>0 && Array.isArray(a.elemen) && a.elemen.every(e=>['teks','elips','kotak','path'].includes(e?.tipe) ||
+        (e?.tipe==='gambar' && S.doc.artboards.some(b=>b.elemen.some(item=>item.tipe==='gambar' && item.src===e.src)))))
+      ? h('button',{className:'kv-ghost kv-study-open',onClick:bukaStudi},'3 konsep') : null,
     h('div', { className: 'kv-tools' },
       ALAT.map(([id, ic, t]) => h('button', { key: id, title: t, className: S.tool === id ? 'on' : '', onClick: () => { S.tool = id; emit() } }, ic)),
       h('button', { title: 'Insert image', onClick: sisipGambar }, '🖼'),
@@ -3849,7 +4153,7 @@ function Atas({ diPane } = {}) {
     h('div', { className: 'kv-dd' }, h('button', { className: 'kv-ghost', onClick: () => { S.menu = S.menu === 'ex' ? null : 'ex'; emit() } }, '⤓', h('span', { className: 'kv-lbl' }, ' Export')),
       S.menu === 'ex' ? h('div', { className: 'kv-menu kanan', ref: tempelMenu(true) },
         h('div', { className: 'kv-mrow' }, 'Resolution', [1, 2, 3, 4].map(k => h('button', { key: k, className: S.skala === k ? 'on' : '', onClick: () => { S.skala = k; emit() } }, k + 'x'))),
-        [['png', 'PNG', 'current artboard'], ['jpg', 'JPG', 'current artboard'], ['pdf', 'Hybrid PDF', 'all artboards (deck)'], ['pdf1', 'Hybrid PDF', 'current artboard'], ['xlsx', 'Excel (.xlsx)', 'editable tables'], ['pptx', 'PowerPoint (.pptx)', 'all artboards, editable'], ['svg', 'SVG', 'current artboard, editable'], ['html', 'HTML / CSS', 'Flexbox code export'], ['react', 'Copy React JSX', 'to clipboard'], ['json', 'Design file', '.kanvas.json'], ['folder', 'Save to folder…', 'copy design + images'], ['salin', 'Copy PNG', 'to clipboard']]
+        [['png', 'PNG', 'current artboard'], ['jpg', 'JPG', 'current artboard'], ['pdf', 'Hybrid PDF', 'all artboards (deck)'], ['pdf1', 'Hybrid PDF', 'current artboard'], ['xlsx', 'Excel (.xlsx)', 'editable tables'], ['pptx', 'PowerPoint (.pptx)', S.doc.meta?.campaign?'Slide presentasi 16:9':'all artboards, editable'], ['svg', 'SVG', 'current artboard, editable'], ['html', 'HTML / CSS', 'Flexbox code export'], ['react', 'Copy React JSX', 'to clipboard'], ['json', 'Design file', '.kanvas.json'], ['folder', 'Save to folder…', 'copy design + images'], ['salin', 'Copy PNG', 'to clipboard']]
           .map(([k, a, b]) => h('button', { key: k, onClick: () => ekspor(k) }, h('b', null, a), h('span', null, b)))) : null),
     diPane && S.ctx.runAction ? h('button', { className: 'kv-ghost kv-ic', title: 'Fold the canvas (Ctrl+J)', onClick: umpetin }, '⇥') : null,
     h('div', { className: 'kv-dd' }, h('button', { className: 'kv-agent', title: 'Comments for your agent', onClick: () => { S.menu = S.menu === 'kom' ? null : 'kom'; emit() } },
@@ -3860,7 +4164,7 @@ function Modal() {
   const m = S.modal; const [v, setV] = useState(m.input ?? '')
   const tutup = () => { S.modal = null; emit() }
   return h('div', { className: 'kv-modal', onPointerDown: e => { if (e.target === e.currentTarget) tutup() } },
-    h('div', { className: 'kv-mbox' }, h('b', null, m.judul), m.pesan ? h('p', null, m.pesan) : null,
+    h('div', { className: 'kv-mbox'+(m.study?' kv-study-box':'') }, h('b', null, m.judul), m.pesan ? h('p', null, m.pesan) : null,
       m.input !== undefined ? h('textarea', { autoFocus: true, value: v, rows: 4, onChange: e => setV(e.target.value), onKeyDown: e => { e.stopPropagation(); if (m.aksi && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { tutup(); m.aksi(v) } } }) : null,
       m.konten || null,
       m.tanpaAksi ? null : h('div', { className: 'kv-mact' }, h(Button, { variant: 'secondary', size: 'sm', onClick: tutup }, 'Cancel'), m.ok ? h(Button, { size: 'sm', onClick: () => { tutup(); m.aksi?.(v) } }, m.ok) : null)))
@@ -3969,10 +4273,17 @@ function ImporDokumen() {
 }
 function Mulai() {
   const [brief, setBrief] = useState(''), [judul, setJudul] = useState(''), [gaya, setGaya] = useState('auto')
+  const [pilihan, pilih] = useState(null), lampiran = useRef(null)
   useEffect(() => { muatFont('Bricolage Grotesque', 800); muatTemplate(); muatBrand(); muatAset(); muatChatConfig() }, [])
   useEffect(() => { muatTerakhir(); muatBrand(); muatAset() }, [S.files.join('|'), S.folder?.id])
   const brands = daftarBrand(), defBr = S.brands?.defaultId, chat = aktifChatHost(), cfg = S.chatConfig
-  const kirim = () => { if (brief.trim()) mintaAgentBaru(brief.trim(), gaya, defBr || '') }
+  const mode = chat?.instant ? pilihan || (cfg?.configured ? 'agent' : 'deck') : 'agent'
+  const ready = !S.chatBusy && (brief.trim() || (chat?.instant && S.chatAttachments.length))
+  const kirim = () => {
+    if (!ready) return
+    if (mode === 'agent') mintaAgentBaru(brief.trim(), gaya, defBr || '')
+    else kirimChatLokal({ prompt: brief.trim(), mode, style: gaya })
+  }
   const terakhir = (TERAKHIR.daftar || []).filter(x => S.files.includes(x.f))
   for (const x of terakhir) terapkanTata(x.doc)   // auto-layout pratinjau dihitung di browser
   return h('div', { className: 'kv-start' },
@@ -3990,16 +4301,28 @@ function Mulai() {
               }, h('i', { className: 'kv-pb-dot' }), cfg?.configured ? `⚙ ${cfg.model || cfg.provider}` : '⚙ Pengaturan AI')
               : null) : null),
         h('div', { className: 'kv-hero-copy' },
-          h('h1', null, 'Design anything.', h('br'), 'Your agent draws it.'),
-          h('p', null, 'Adaptive Design Intelligence, multi-brand Brand Kits, native charts & decks (.pptx), Smart Resize, and Visual QA — 100% free, open-source, and local-first.')),
-        h('div', { className: 'kv-brief' },
-          h('textarea', { rows: 2, value: brief, placeholder: 'For example: a Swiss editorial A4 exhibition poster, or a 6-slide Q4 investor deck with bar chart', onChange: e => setBrief(e.target.value),
+          chat?.instant ? h('h1', null, 'Dari bahan mentah', h('br'), 'jadi desain.') : h('h1', null, 'Design anything.', h('br'), 'Your agent draws it.'),
+          h('p', null, chat?.instant ? 'Buat dan revisi slide atau poster tanpa kunci API. Pilih Agen AI untuk instruksi bebas.' : 'Adaptive Design Intelligence, multi-brand Brand Kits, native charts & decks (.pptx), Smart Resize, and Visual QA — 100% free, open-source, and local-first.')),
+        chat?.instant ? h('div', { className: 'kv-instant-row kv-home-modes' },
+          MODE_DESAIN.map(([k, label]) => h('button', { key: k, disabled: S.chatBusy, 'aria-pressed': mode === k, onClick: () => { pilih(k); S.chatVision = false } }, label))) : null,
+        h('div', { className: 'kv-brief', ...(chat?.instant ? {
+          onDragOver: e => e.preventDefault(), onDrop: e => { e.preventDefault(); tambahLampiranChat(e.dataTransfer.files) }
+        } : {}) },
+          h('textarea', { rows: chat?.instant ? 4 : 2, value: brief, disabled: S.chatBusy, 'aria-label': 'Brief desain', placeholder: petunjukInstan(mode) || 'For example: a Swiss editorial A4 exhibition poster, or a 6-slide Q4 investor deck with bar chart', onChange: e => setBrief(e.target.value),
+            onFocus: () => pilih(mode), onPaste: chat?.instant ? tempelGambarChat : undefined,
             onKeyDown: e => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); kirim() } } }),
-          h('button', { className: 'kv-brief-kirim', disabled: !brief.trim() || S.chatBusy, onClick: kirim }, S.chatBusy ? 'Working…' : 'Send to agent')),
-        h('div', { className: 'kv-gaya-bar' },
+          h('button', { className: 'kv-brief-kirim', disabled: !ready, onClick: kirim }, S.chatBusy ? 'Working…' : mode === 'campaign'?'Buat kampanye':mode === 'catalog'?'Buat katalog':mode === 'deck' ? 'Buat deck' : mode === 'poster' ? 'Buat poster' : mode === 'reference' ? 'Buat & periksa' : 'Send to agent')),
+        chat?.instant ? h('div', { className: 'kv-instant-row kv-home-files' },
+          mode === 'poster' ? h(PilihSeri) : null,
+          h('input', { type: 'file', hidden: true, ref: lampiran, multiple: true, accept: mode === 'agent' ? '.png,.jpg,.jpeg,.svg,.pdf,.xlsx,.csv' : mode === 'deck' ? '.png,.jpg,.jpeg,.csv,.xlsx' : '.png,.jpg,.jpeg',
+            onChange: e => { tambahLampiranChat(e.target.files); e.target.value = '' } }),
+          h('button', { disabled: S.chatBusy, onClick: () => lampiran.current?.click() }, '+ Lampirkan'),
+          !S.chatAttachments.length && !['catalog','campaign'].includes(mode) ? h('span', null, mode === 'reference' ? 'PNG/JPG opsional · acuan atau produk' : mode === 'agent' ? 'Gambar, PDF, CSV atau Excel' : mode === 'deck' ? 'CSV atau Excel · hingga 200 baris + satu foto' : 'Hingga 3 konsep 4:5 · foto PNG atau JPG opsional') : null,
+          h(LampiranChat), h(OpsiGambar, { mode })) : null,
+        mode==='catalog'||mode==='campaign'?null:h('div', { className: 'kv-gaya-bar' },
           h('span', null, 'Art direction:'),
           GAYA_ARAH.map(([k, l]) => h('button', { key: k, className: gaya === k ? 'on' : '', onClick: () => setGaya(k) }, l))),
-        h('div', { className: 'kv-chips' }, BRIEF_CEPAT.map(([l, b]) => h('button', { key: l, onClick: () => setBrief(b) }, l))),
+        h('div', { className: 'kv-chips' }, (CONTOH_INSTAN[mode] || BRIEF_CEPAT).map(([l, b]) => h('button', { key: l, onClick: () => setBrief(b) }, l))),
         h(ImporDokumen)),
       h(DemoAgen)),
     terakhir.length ? h('section', { className: 'kv-bag' },
@@ -4013,7 +4336,7 @@ function Mulai() {
         terapkanTata(t)
         const ab = t.artboards[0]
         return h('button', { key: t.meta?.id, className: 'kv-karya', title: t.meta?.deskripsi, onClick: () => desainDariTemplate(t, judul || t.meta?.nama) },
-          h('div', { className: 'kv-karya-ab' }, h(Thumb, { ab, lebar: muatKotak(ab, 200, 132) })),
+          h('div', { className: 'kv-karya-ab' }, h(Thumb, { ab, lebar: muatKotak(ab, 168, 132) })),
           h('b', null, t.meta?.nama), h('span', null, t.artboards.length > 1 ? `${t.meta?.kategori}, ${t.artboards.length} slides` : t.meta?.kategori))
       }))) : null,
     h('section', { className: 'kv-bag' },
@@ -4552,6 +4875,21 @@ const CSS = `
 .kv-ghost{transition:border-color .15s,background .15s}
 .kv-ghost:hover{background:var(--ui-bg-elevated)}
 .kv-hero-copy{display:flex;flex-direction:column;gap:8px}
+.kv-instant-row,.kv-image-choice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.kv-instant-row select{border:0;background:var(--ui-bg-elevated);color:var(--ui-text-primary);font:inherit;padding:4px 6px;border-radius:6px}
+.kv-instant-row .kv-series{max-width:100%;padding:6px 8px}
+.kv-instant-row .kv-rev-back{background:transparent;color:var(--ui-text-primary);border:0;padding:4px;font-size:12px}
+.kv-instant-row .kv-rev-back:disabled{opacity:.45;cursor:default}
+.kv-image-choice{cursor:pointer;gap:4px}
+.kv-home-modes,.kv-home-files{color:#c7cbe0}
+.kv-home-modes{gap:16px;border-bottom:1px solid #ffffff26}
+.kv-home-modes button,.kv-home-files>button{font:700 13px system-ui;color:inherit;background:none;border:0;padding:6px 0}
+.kv-home-modes button[aria-pressed=true]{color:#fff;box-shadow:0 2px #ff8466}
+.kv-home-files>button{color:#ffab91}
+.kv-home-files .kv-pb-pill{color:var(--ui-text-primary)}
+.kv-home-modes button:hover,.kv-home-files>button:hover{color:#fff}
+.kv-home-modes+.kv-brief textarea::placeholder{color:#b2b9d8}
+.kv-home-modes+.kv-brief .kv-brief-kirim{background:#ff9072;color:#1b1927;box-shadow:none}
 .kv-bag-sub{font-size:12px;color:var(--ui-text-tertiary);font-weight:500}
 .kv-impor{padding:9px 12px;border:1px dashed rgba(255,255,255,.22);border-radius:12px;background:rgba(255,255,255,.04);transition:background .15s,border-color .15s}
 .kv-impor.kv-drop{border-color:#FF8A6B;background:rgba(255,138,107,.12)}
@@ -4629,6 +4967,23 @@ const CSS = `
 .kv-dopen:hover{border-color:var(--kv-acc);color:var(--kv-acc)}
 /* Modal BYOK Setup */
 .kv-mbox{width:min(480px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto}
+.kv .kv-study-box{width:min(720px,calc(100% - 24px));box-sizing:border-box;padding:18px}
+.kv-studies{display:grid;gap:14px;min-width:0}
+.kv-study-grid{display:grid;min-width:0;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.kv-study-grid button{display:grid;gap:7px;padding:7px 2px;justify-items:center;align-content:start;border:1px solid var(--ui-stroke-secondary);background:transparent;border-radius:8px;font-size:12px}
+.kv-study-grid button[aria-pressed=true]{outline:2px solid var(--kv-acc)}
+.kv-study-thumb{display:grid;place-items:center;max-width:100%;overflow:hidden}
+.kv-study-scores{display:flex;gap:6px 18px;flex-wrap:wrap}
+.kv-study-scores strong{font-variant-numeric:tabular-nums}
+.kv-study-choice{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--ui-stroke-secondary)}
+.kv-study-choice label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.kv-study-choice small{color:var(--ui-text-secondary);font-size:11.5px}
+.kv-study-choice input{margin:0;accent-color:var(--kv-acc)}
+.kv-study-choice button{margin-left:auto}
+.kv .kv-study-open{font-weight:700}
+.kv-kit-edit,.kv-kit-edit label{display:grid;gap:9px}
+.kv-kit-edit input{font:inherit;color:inherit;background:var(--ui-bg-primary);border:1px solid var(--ui-stroke-secondary);padding:9px;border-radius:6px;min-width:0}
+.kv-kit-edit [role=alert]{color:#c24328}
 .kv-byok{display:flex;flex-direction:column;gap:10px}
 .kv-byok-notice{padding:9px 11px;border-radius:10px;background:rgba(255,90,60,.1);border:1px solid rgba(255,90,60,.28);color:var(--ui-text-primary);font-size:12px;line-height:1.45}
 .kv-byok-presets{display:grid;grid-template-columns:1fr 1fr;gap:7px}
@@ -4649,14 +5004,14 @@ const CSS = `
 /* Responsive layout for narrow tablets & mobile (390x844) */
 @container (max-width:1120px){
   .kv-promptwrap{width:min(540px,calc(100% - 260px));min-width:280px}
-  .kv-drawer{bottom:96px;right:12px;width:296px}
+  .kv-drawer{bottom:140px;right:12px;width:296px}
   .kv-r-open .kv-drawer{right:12px}
 }
 @container (max-width:720px){
   .kv-start{padding:14px 14px 32px;gap:22px}
   .kv-panggung{padding:20px 16px;border-radius:20px;gap:18px}
   .kv-brief{flex-direction:column}
-  .kv-brief textarea{min-height:66px;scrollbar-width:none}
+  .kv-brief textarea{flex:auto;min-height:66px;scrollbar-width:none}
   .kv-brief textarea::-webkit-scrollbar{display:none}
   .kv-brief-kirim{height:38px}
   .kv-has-chat .kv-corner{top:10px;bottom:auto;left:10px;padding:2px}
@@ -4666,7 +5021,7 @@ const CSS = `
   .kv-pb-input{font-size:12.5px}
   .kv-pb-chips{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;width:100%;scrollbar-width:none;padding-bottom:2px}
   .kv-pb-chip{flex:none;white-space:nowrap}
-  .kv-drawer{left:10px;right:10px;bottom:116px;width:auto;max-width:none}
+  .kv-drawer{left:10px;right:10px;bottom:140px;width:auto;max-width:none}
   .kv-drawer-body{max-height:165px}
   .kv-byok-presets{grid-template-columns:1fr}
   .kv-status{overflow-x:auto;white-space:nowrap;scrollbar-width:none;gap:8px}

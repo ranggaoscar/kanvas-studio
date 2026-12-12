@@ -23,7 +23,7 @@ Requirements: **Node.js 18+** and **Google Chrome or Microsoft Edge** (for headl
 ```bash
 git clone https://github.com/ranggaoscar/kanvas-studio
 cd kanvas-studio
-npm install        # dev dependencies only (esbuild, react, lucide-static)
+npm ci             # use the committed tool versions
 npm run build      # bundles app/dist/kanvas.js, ikon.json, template.json
 npm test           # runs full unit + security + MCP + 2,100+ icon tests
 ```
@@ -41,6 +41,13 @@ hermes plugins validate .
 ```
 
 ---
+
+## Preparing a release
+
+1. Align the version in `package.json`, both root entries in `package-lock.json`, `plugin.json` and the skill metadata. Document the changes in `CHANGELOG.md`.
+2. Run `npm ci` and `npm run release:check`. Review the generated editor and bundle alongside the source changes. The check prints the SHA-512 integrity of the tested archive in `_uji/release/`.
+3. Keep the archive outside Git. Record the commit and integrity together. A clean CI run verifies the source and build. Treat any repack as a new artifact, since npm versions and checkout line endings can change the archive bytes.
+4. Once the release is approved, publish that verified archive and compare the registry's `dist.integrity` with the recorded value before updating consumers. The checks never publish or create a Git tag.
 
 ## Architecture & compatibility guardrails
 

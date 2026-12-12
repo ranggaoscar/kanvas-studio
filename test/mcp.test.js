@@ -110,8 +110,8 @@ test('MCP: handshake, daftar alat, buat → edit → lihat → ekspor', { timeou
     assert.equal((await k.alat('kanvas_edit', { file, ops: [{ op: 'tambah', elemen: { tipe: 'ikon', ikon: 'kopi-tidak-ada' } }] })).isError, true)
     const lihat3 = await k.alat('kanvas_view', { file })
     assert.match(lihat3.content[0].text, /ISSUES: none/, lihat3.content[0].text)
-    assert.match(lihat3.content[0].text, /Frauncez Pro Max.*was not found/)
-    assert.doesNotMatch(lihat3.content[0].text, /"Fraunces" was not found/)
+    assert.match(lihat3.content[0].text, /"Frauncez Pro Max" could not be loaded/)
+    assert.doesNotMatch(lihat3.content[0].text, /"Fraunces" was not found|Font "undefined"/)
 
     // template: daftar → buat dari template → lihat (harus bersih)
     assert.match((await k.alat('kanvas_templates', {})).content[0].text, /pitch-deck/)

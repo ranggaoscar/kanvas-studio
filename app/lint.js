@@ -198,7 +198,7 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
       }
       if (el.tipe !== 'teks') return
 
-      if (fontGagal(el)) fontHilang.add(String(el.font))
+      if (fontGagal(el)) fontHilang.add(String(el.font || '').trim() || 'Plus Jakarta Sans')
       if (el.font) fontSet.add(String(el.font).trim())
       const L = ukurTeks(el), uk = el.ukuran || 32, n = L.lines.length
       const rawText = String(el.teks || '').trim()
@@ -406,7 +406,7 @@ export function periksa(doc, { layoutTeks, fontStr, adaGambar = () => true, font
     })
   }
 
-  for (const f of fontHilang) saran.push(`Font "${f}" was not found on Google Fonts, a fallback font is used. Check the spelling (e.g. "DM Sans", "Playfair Display").`)
+  for (const f of fontHilang) saran.push(`Font "${f}" could not be loaded. A fallback may change line breaks. Check your connection and the font name before exporting.`)
   const skor = metrik.length ? Math.round(metrik.reduce((s, m) => s + m.skor, 0) / metrik.length) : 0
   return { masalah, saran, skor, metrik }
 }

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanvas · Studi 30 brief</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f5ef;color:#1e241f;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1380px,94%);margin:22px auto 50px}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-top:5px solid;padding:12px 0;font-size:14px}small,.over{font:12px/1.5 Consolas,monospace;letter-spacing:.07em;text-transform:uppercase}
+h1{font:normal clamp(38px,4vw,65px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:6px 0 18px}
+h2{font-size:19px;margin:20px 0 6px}p{margin:8px 0}a,button,select{font:inherit;color:inherit;cursor:pointer}a{text-underline-offset:4px}
+button,select{border:1px solid #bfc1b9;background:transparent;padding:8px 13px;border-radius:4px;font-size:14px}
+button:hover,select:hover{border-color:#0f5b47}button[aria-pressed=true]{color:white;background:#114d40;border-color:#114d40}button:focus-visible{outline:3px solid #ef743f}
+nav{border-block:1px solid #a5aca3;padding:12px 0;margin-top:14px}
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,340px);gap:28px;margin-top:20px}
+aside{border-left:1px solid #c4c9bd;padding-left:24px}#summary{color:#555e53}#art{display:grid;place-items:center;background:#e7e6df;padding:12px;min-height:380px}img{display:block;width:100%;object-fit:contain;max-height:67vh}#preview{width:100%}#picker{max-width:100%}.links{margin:13px 0;justify-content:flex-start;gap:22px}.vote{justify-content:flex-start;gap:7px}.vote button{padding:6px 13px}
+table{border-collapse:collapse;width:100%}td,th{padding:5px;text-align:center;border-bottom:1px solid #dddcd4;font-size:13px;font-variant-numeric:tabular-nums}td:first-child,th:first-child{text-align:left}td.win,th.win{background:#dceadd;color:#063c31;font-weight:700}
+footer{margin-top:24px;padding:18px 0;border-top:1px solid #babfb4;max-width:95ch}summary{cursor:pointer;font-weight:620}details{margin-top:18px}#notes{font-size:13px;color:#565f53}#summary strong{color:#114d40}
+@media(max-width:900px){section{grid-template-columns:1fr}aside{border:0;padding:0}main{width:92%}#art{min-height:0;padding:4px}nav .row{gap:6px}button,select{padding:8px}#picker{width:100%}header{font-size:12px}.row{gap:7px}}
+</style>
+<main>
+<header><b>Kanvas Studio &nbsp; / &nbsp; Cloud</b><small>Benchmark desain &nbsp; · &nbsp; 30 brief sintetis</small></header>
+<h1>Tiga arah untuk setiap brief.</h1>
+<div id="summary"></div>
+<nav>
+<select id="picker" aria-label="Pilih brief"></select>
+<div class="row"><button data-stage="ref">Acuan</button><button data-stage="options">Tiga konsep</button><button data-stage="final">Hasil akhir</button></div>
+<div class="row"><button id="prev">← Sebelumnya</button><button id="next">Berikutnya →</button></div>
+</nav>
+<section>
+<div>
+<div id="art"><a id="preview"><img id="picture" alt=""></a></div>
+<div class="row links"><a id="ppt" download>PowerPoint</a><a id="canvas" download>File Kanvas</a><a id="jpg" download>Pratinjau</a></div>
+<p id="notes"></p>
+</div>
+<aside>
+<div class="over" id="format"></div>
+<h2 id="name"></h2><p id="brief"></p>
+<div id="votePanel"><h2>Mana yang lo pilih?</h2>
+<div class="row vote"><button data-vote="A">A</button><button data-vote="B">B</button><button data-vote="C">C</button><button data-vote="-">Lewati</button></div>
+<p id="count"></p></div>
+<details id="scores"><summary>Lihat penilaian AI</summary><p id="reason"></p><table id="ratings"></table></details>
+<details><summary>Waktu dan pemakaian</summary><p id="cost"></p></details>
+</aside></section>
+<footer>
+<h2>Cara membaca hasil</h2>
+<p>Penilaian AI membandingkan tiga poster atau tiga sampul. Slide isi dipakai bersama. Nilai tiap aspek memakai skala 0–10. Skor QA mengukur tata letak, terpisah dari preferensi visual AI.</p>
+<p>Dalam uji berbayar ini, konsep buatan model selalu ditampilkan pertama dan selalu dipilih. Urutan versi aplikasi sekarang berganti sesuai brief. Variasi tersebut diuji lokal dan belum dinilai ulang oleh model. Hasil akhir memakai respons tersimpan dan perbaikan hierarki judul berulang.</p>
+<p id="totals"></p>
+<div class="row links"><button id="save">Unduh pilihan saya</button><a href="results.json" download>Data benchmark JSON</a></div>
+<p>Pilihan disimpan di memori halaman sampai ditutup. Unduh untuk menyimpan hasil. Tidak ada data yang dikirim.</p>
+</footer>
+</main>
+<script>
+const {rows,summary:s}=/*DATA*/
+const $=id=>document.getElementById(id), fmt=n=>n.toLocaleString('id-ID')
+const votes={}, n=rows.length
+let i=0,stage='options'
+$('summary').textContent=s.pages+' halaman akhir · '+s.calls+' panggilan Vision · '+s.refined+' revisi diterima · QA rata-rata '+fmt(s.qaBefore)+' → '+fmt(s.qaAfter)
+$('totals').textContent=s.model+' · '+fmt(s.tokensIn)+' token masukan, '+fmt(s.tokensOut)+' token keluaran. Median waktu model '+fmt(s.medianSec)+' detik untuk dua panggilan. Biaya tagihan aktual tidak tersedia.'
+rows.forEach((c,k)=>$('picker').add(new Option(c.id+'  /  '+c.title,k)))
+function paint() {
+ const c=rows[i], r=c.report, path=c.id+'/'+c.folder, pick=r.comparison.winner
+ const img=stage==='ref'?'ref'+c.reference+'.png':stage==='options'?c.id+'/candidates.jpg':path+'final.jpg'
+ $('picture').src=img
+ $('picture').alt=c.title+' · '+stage
+ $('preview').href=img
+ $('picker').value=i
+ $('name').textContent=c.title
+ $('format').textContent=c.pages===1?'Poster · 4:5':c.pages+' slide · 16:9'
+ $('brief').textContent=c.prompt
+ $('ppt').href=path+'design.pptx'
+ $('canvas').href=path+'design.kanvas.json'
+ $('jpg').href=path+'final.jpg'
+ $('notes').textContent=stage==='ref'?'Gambar sintetis untuk acuan gaya.':stage==='options'?'Dari kiri ke kanan, konsep A, B, C. Klik gambar untuk melihat ukuran penuh.':'QA '+r.before+' → '+r.after+' · '+r.applied+' elemen direvisi. '+(r.missing.length?'Periksa ulang '+r.missing.join(', '):'')
+ $('cost').textContent=fmt(c.tokensIn)+' token masuk, '+fmt(c.tokensOut)+' keluar. Waktu model '+fmt(c.ms/1000)+' detik. Render ulang lokal dan ekspor '+fmt(c.renderMs/1000)+' detik.'
+ $('reason').textContent=r.critique
+ $('ratings').replaceChildren()
+ const names=['Hierarki','Komposisi','Tipografi','Warna','Orisinalitas','Relevansi','Detail','Total /100']
+ const table=r.comparison.table
+ for(let j=-1;j<names.length;j++) {
+  const tr=$('ratings').insertRow()
+  tr.insertCell().textContent=j<0?'Konsep':names[j]
+  for (const a of table) { const td=tr.insertCell();td.textContent=j<0?a.key:j===7?a.taste:a.scores?.[j]??'–'; if(a.key===pick)td.className='win' }
+ }
+ document.querySelectorAll('[data-stage]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.stage===stage))
+ document.querySelectorAll('[data-vote]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.vote===votes[c.id]))
+ $('votePanel').hidden=stage!=='options'
+ $('count').textContent=Object.keys(votes).length+' / '+n+' ditinjau'
+}
+function move(k){i=(k+n)%n;$('scores').open=false;paint()}
+$('picker').onchange=e=>move(+e.target.value)
+$('prev').onclick=()=>move(i-1)
+$('next').onclick=()=>move(i+1)
+document.querySelectorAll('[data-stage]').forEach(b=>b.onclick=()=>{stage=b.dataset.stage;paint()})
+document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>{votes[rows[i].id]=b.dataset.vote;paint()})
+$('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}))
+ a.download='pilihan-konsep.json'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),500)
+}
+paint()
+</script>
+</html>

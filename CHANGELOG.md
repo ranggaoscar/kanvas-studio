@@ -3,6 +3,13 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.8.0]
+
+- Create editable slides from an outline or raw data, generate poster concepts and revise copy or layout through local chat.
+- Compare three compositions with optional AI review. A reference image can guide palette, contrast and visual rhythm. Keep an original product photo in the design by opting in separately.
+- Build photo catalogs and ten coordinated campaign assets. Linked copy edits respect locked layers and manual overrides. Export the campaign as a ZIP or its three presentation pages as PowerPoint.
+- Share PowerPoint generation between the browser and server. Identify browser builds by content and exercise the packaged CLI and exports before release.
+
 ## [0.7.1]
 
 - Presentations: structured `comparison` and `spotlight` cards with `CRITICAL`/`WARNING`/`PASS` status badges, bold titles, 1-line supporting detail, hairline dividers, and content-fitted `sebar: 'antara'` layout eliminating empty bottom whitespace with 0 overlaps.

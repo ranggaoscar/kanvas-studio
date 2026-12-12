@@ -54,6 +54,91 @@ hermes plugins install https://github.com/ranggaoscar/kanvas-studio
 
 Then enable **Kanvas Studio** under **Capabilities → Plugins** and restart Hermes. The canvas opens from the sidebar, the status-bar **Kanvas** button, or **Ctrl+Shift+K**.
 
+### Instant decks and poster concepts
+
+Open the standalone Studio home screen or use the mode selector above the canvas prompt. Each instant request makes a **new editable file** locally, without an API key. Try the built-in examples or paste your own content.
+
+- **Deck instan** accepts a title and one point per line, a pasted table, or a CSV/XLSX attachment with an optional title and one image. For data, use a header row, unique labels and at least two rows. Commas, semicolons and tabs are supported. Keep periods in the desired order. Use semicolons or tabs for decimal commas and include units in the header. Instant mode uses the first populated table, up to 200 rows and three metrics. Source totals are excluded from calculations. Charts show up to eight recent periods or eight highest categories. Tables over 24 rows show the last eight rows. Check the underlying values before presenting, especially Excel dates and percentage formatting.
+- **Poster instan** takes the headline on line one, then a subheading, details and an optional final line beginning with `CTA:`. It creates up to three editable 4:5 compositions that fit the copy. A PNG or JPEG can serve as the photo or supply only the accent color. Use the filmstrip to inspect each design. Export the chosen artboard or keep the whole set.
+- **Agen AI** accepts free-form briefs and edits. Paste or attach PNG/JPEG references and explicitly select **Vision** to send a JPEG preview (longest edge up to 960 px) to your configured multimodal provider. Without Vision the model receives image metadata and paths. Documents and tool results in agent mode may also share content with your provider. Use instant mode for local processing.
+
+Try this example in **Deck instan**. The figures are illustrative.
+
+~~~text
+Pesanan semester pertama
+Bulan,Pesanan
+Jan,320
+Feb,465
+Mar,410
+Apr,580
+Mei,540
+Jun,720
+~~~
+
+MCP clients can use `kanvas_presentation` with `data: { headers, rows }` in place of `slides` for an Indonesian data deck. Use `kanvas_campaign` with `layout: "concepts"` for poster variations or `layout: "poster"` for one editorial composition. Supported poster formats include `ig-feed`, `ig-story`, `ig-square` and `a4`.
+
+### Referensi AI
+
+Choose **Referensi AI**, describe the audience, decision and required copy, and enable Vision. A JPG or PNG style reference is optional. Ask for a poster or specify 1–6 slides. A deck defaults to three slides. Use a multimodal model that can return JSON. This mode uses two model calls and local Chrome/Edge rendering. It creates a new design.
+
+The first call gets the brief and, when available, a reduced reference and measurements of color, tone and edge distribution. It identifies the audience, goal, central message and art direction. The engine compares three poster or cover treatments using the same copy. It can recompose a vector illustration or draw procedural veins, echoes, woven strips, arches, flowers, folds and ripples. The opening order rotates by title. Other slides are shared.
+
+The second call gets a rendered contact sheet and optional reference. It rates hierarchy (20%), composition (20%), typography (15%), color (10%), originality (15%), relevance (15%) and finish (5%). A clean option takes priority over one with technical blockers. Unavailable ratings are marked as such. The critic can change placement, colors and typography without rewriting the copy. Revised drafts must pass browser checks without lowering a clean draft's QA score. A rejected patch falls back to a checked draft. If neither passes, no design is published.
+
+Use **3 konsep** in the editor to inspect the three opening drafts and their ratings. You can append a copy to the canvas without calling a model. Only active artboards become slides in a PowerPoint export. The alternative designs remain in the editable file. Explicit titles and numeric anchors are checked against visible text, with warnings for missing values. This does not validate every claim.
+
+The document stores the style profile, measurements and critique under `meta.reference`. It does not embed the reference. Use **Agen AI** when you want to place an original photo or edit existing work. Check factual copy and visual quality before use. The QA score measures layout checks, not aesthetic similarity.
+
+### Kampanye
+
+Choose **Kampanye** on the home screen for a free, local campaign template. Supply a short title, a key message, optional details and a closing line that starts with **CTA:**. Attach one optional PNG/JPEG product photo (up to 8 MiB). Example:
+
+~~~text
+Royal Amber
+Marmer biru dengan aksen emas
+Galeri Senayan · Sabtu, 12 Juni
+CTA: Jadwalkan kunjungan
+~~~
+
+One workspace file contains a feed post, story, banner, A4 poster, three square carousel panels and three presentation slides. With no upload, the engine draws subject-inspired vectors. With a product, it fits the original photo without cropping. Choose an industry palette or a visual treatment, with default Brand Kit colors and type taking precedence.
+
+**Edit kampanye** updates linked copy in one undo step, preserving hidden, locked and manually edited text. **ZIP kampanye** downloads ten native-size PNGs, an editable 16:9 presentation, the feed caption, the project and its local image assets. The campaign PowerPoint includes the three slide artboards only. Extract the complete archive before opening the project. Agents can use **kanvas_campaign** with **layout** set to **kit** and the same prompt as **brief**, or pass **headline**, **subhead**, **details**, **cta** and optionally **imageSrc** plus **imageAspect**.
+
+### Product photography and catalogs
+
+In **Referensi AI**, select **Pasang foto produk asli** after attaching a PNG/JPEG to place the product in all three opening layouts. The default **Acuan gaya saja** keeps the attachment off the canvas. Product mode keeps the original file in the workspace and uses reduced previews for Vision. The engine reserves a separate image slot without stretching or cropping. Use images no larger than 8 MiB and 32 megapixels.
+
+Use **Katalog foto** in standalone Studio to create a 16:9 deck without AI. Attach 1–6 photographs. Enter a title, optionally one line per image in upload order, and an optional final call to action. Without item lines the file names supply the product names. Example:
+
+~~~text
+Pilihan Material
+Calacatta Gold | Putih dengan aksen keemasan
+Guci Black | Hitam dengan urat terang
+CTA: Pilih sampel untuk ditinjau
+~~~
+
+Save the asset folder with the editable document when moving a project. PowerPoint embeds repeated originals once. **3 konsep** can remember one preferred arrangement for photos and another for illustration, scoped to the current workspace in this browser. A preference only affects clean candidates within four points on both visual rating and QA. It never changes the ratings. Choose **Lupakan favorit** to reset it.
+
+### Art series and conversational edits
+
+In **Poster instan**, use the series selector for the original editorial, scenic and print directions or the illustrated **Botani, Orbit, Bauhaus** set. Both use the current brief. The latter adds botanical prints, a ringed planet and modular geometric art. The illustrations are editable paths and shapes. Outline decks can also use these illustrations on the cover when the subject matches. In MCP, set the campaign layout to `explore` for the new poster series.
+
+On the canvas choose **Revisi lokal** in the prompt bar. It operates on the active document without an AI provider. Type an Indonesian instruction, press Enter, and check the result in the canvas. Select the target layer first or specify a page and role.
+
+| Try this prompt | Effect |
+| --- | --- |
+| Poster 2, ganti judul jadi “Ruang Rupa” lalu kecilkan judul 15% | Change the heading and size together. |
+| Sedikit lagi | Repeat the last size adjustment by 5% on the same page. |
+| Ganti teks “Mei” jadi “Juni” | Replace one exact, unique text layer on the active page. |
+| Semua slide, ubah aksen jadi ungu | Recolor the accent across a deck. |
+| Buat lebih elegan | Apply a dark palette and serif headline. Also try hangat, ceria or minimalis. |
+| Ambil warna dari foto | Sample an attached PNG or JPEG locally and use it as the accent. |
+| Coba versi Botani | Append a new artboard using the instant poster's current copy and image. |
+| Tambahkan 3 konsep baru | Generate the other poster series where the copy fits. |
+| Undo or Redo | Use the editor's existing history, one step per message. |
+
+Local edits are rule-based and work on editable layers. They do not recalculate data or infer the meaning of an image. Multiple changes can be joined with “lalu”. A failed edit leaves the draft unchanged. Alternatives recompose the poster and leave the source intact. They do not copy arbitrary hand-added decorations. The saved file retains the edits. Follow-up context and undo history are session-only. Choose **Agen AI** for other requests.
+
 ### Standalone Local Chat (BYOK / Ollama)
 
 Prefer chatting directly inside the local studio browser without configuring an external MCP client? Start the studio (`npx -y kanvas-studio`) and use the built-in **Floating Prompt Bar** at the bottom of the canvas:
@@ -303,12 +388,15 @@ The v0.3.0 foundation remains available. **v0.4.0** adds faster QA and partial d
 ## Development & Contributing
 
 ```bash
-npm install                    # dev dependencies only (esbuild, react, lucide-static)
+npm ci                         # install the locked development tools
 node scripts/template.js       # regenerate templates/*.kanvas.json
 npm run build                  # build app/dist/kanvas.js, ikon.json, template.json
 npm test                       # run full test suite (P0/P1/P2, studio security, MCP, 2,100+ icons)
+npm run release:check          # build, test, pack and verify an isolated offline install
 hermes plugins validate .      # run Hermes catalog admission checks
 ```
+
+The release check writes `_uji/release/kanvas-studio-<version>.tgz` and prints its SHA-512 integrity value. It starts the installed MCP server and checks a ten-page campaign and its three-slide PowerPoint export. It runs without AI credits or registry publication. Commit the generated `app/dist` files with their source. CI checks that a rebuild leaves them unchanged.
 
 Contributions of code, templates, aesthetic directions, workflows, QA checks, and documentation are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/COMMUNITY.md](docs/COMMUNITY.md), and [CHANGELOG.md](CHANGELOG.md).
 

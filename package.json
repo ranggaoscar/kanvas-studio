@@ -1,6 +1,6 @@
 {
   "name": "kanvas-studio",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Free, open-source, local-first visual design engine for AI agents over MCP — Design Intelligence, Brand Kits, Visual QA, Smart Resize, Marketing Campaigns, Data Viz, Presentation/PPTX export, Design-to-Code, Asset Library, and Community Ecosystem.",
   "type": "module",
   "license": "MIT",
@@ -45,8 +45,11 @@
     "start": "node bin/kanvas.js",
     "mcp": "node bin/kanvas.js mcp",
     "doctor": "node bin/kanvas.js doctor",
+    "benchmark:replay": "node scripts/benchmark.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
-    "prepublishOnly": "npm run build && npm test"
+    "pack:check": "node scripts/pack-release.js",
+    "release:check": "npm run build && npm test && npm run pack:check",
+    "prepublishOnly": "npm run release:check"
   },
   "keywords": [
     "design",

@@ -73,11 +73,16 @@ test('real Poppler rasterizes a rotated mixed-size PDF into locked PNG backgroun
   assert.equal(meta.needsVisionFallback, true)
 })
 
-test('v0.7.1 manifests, MCP version and schema, and skill budgets', t => {
+test('Release manifests, MCP version and schema, and skill budgets', t => {
   const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
-  for (const path of ['package.json', 'package-lock.json', 'plugin.json']) assert.equal(JSON.parse(read(path)).version, '0.7.1')
+  const { version } = JSON.parse(read('package.json'))
+  const lock = JSON.parse(read('package-lock.json'))
+  assert.equal(lock.version, version)
+  assert.equal(lock.packages[''].version, version)
+  assert.equal(JSON.parse(read('plugin.json')).version, version)
+  assert.ok(read('CHANGELOG.md').includes('## [' + version + ']'))
   const skill = read('skills/kanvas-studio/SKILL.md')
-  assert.match(skill, /version:\s*"0\.7\.1"/)
+  assert.equal(skill.match(/^\s*version:\s*"([^"]+)"/m)?.[1], version)
   const skillChars = [...skill].length
   assert.ok(skillChars < 3500)
   const call = (id, method) => JSON.stringify({ jsonrpc: '2.0', id, method })
@@ -87,7 +92,7 @@ test('v0.7.1 manifests, MCP version and schema, and skill budgets', t => {
       encoding: 'utf8', env: { ...envMinimal(), KANVAS_HOME: home, KANVAS_NO_OPEN: '1' }, timeout: 15000,
       input: call(1, 'initialize') + '\n' + call(2, 'tools/list') + '\n'
     }).trim().split('\n').map(line => JSON.parse(line).result)
-    assert.equal(out[0].serverInfo.version, '0.7.1')
+    assert.equal(out[0].serverInfo.version, version)
     assert.equal(out[1].tools.length, 23)
     const chars = [...JSON.stringify(out[1])].length
     assert.ok(chars < 10000)

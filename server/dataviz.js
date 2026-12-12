@@ -38,19 +38,19 @@ function relLum(rgb) {
   const ch = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
   return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
 }
-function ensureInkContrast(fgHex, bgHex, minRatio = 4.6) {
+export function ensureInkContrast(fgHex, bgHex, minRatio = 4.6) {
   const fg = hexToRgb(fgHex), bg = hexToRgb(typeof bgHex === 'string' ? bgHex : '#FFFFFF')
   if (!fg || !bg) return fgHex
   const bgL = relLum(bg)
   const ratio = rgb => { const l = relLum(rgb); return (Math.max(l, bgL) + 0.05) / (Math.min(l, bgL) + 0.05) }
   if (ratio(fg) >= minRatio) return fgHex
-  const target = bgL < 0.35 ? [255, 255, 255] : [12, 16, 24]
+  const target = bgL < 0.179 ? [255, 255, 255] : [0, 0, 0]
   for (let step = 1; step <= 20; step++) {
     const t = step / 20
     const mix = fg.map((v, i) => Math.round(v + (target[i] - v) * t))
     if (ratio(mix) >= minRatio) return '#' + mix.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase()
   }
-  return bgL < 0.35 ? '#F8FAFC' : '#0F172A'
+  return bgL < 0.179 ? '#FFFFFF' : '#000000'
 }
 function fmtVal(v, unit = '') {
   const n = Number(v)
@@ -229,7 +229,7 @@ function buildHBarChart(opts, T) {
   const innerX = x + pad, innerW = Math.max(220, w - pad * 2)
   const { nodes, nextY } = headerNodes(innerX, y + pad, innerW, opts, T, compact)
 
-  const fontSz = compact ? 13 : 16
+  const fontSz = compact ? 13 : opts.largeLabels ? 26 : 16
   const maxVal = Math.max(1, ...data.map(d => Math.max(0, Number(d.value) || 0)))
   const labelW = Math.round(innerW * (compact ? 0.31 : 0.27))
   const valW = Math.round(innerW * (compact ? 0.23 : 0.17))
@@ -282,19 +282,20 @@ function buildLineChart(opts, T) {
   let nextY = hdrEnd
   // Clean horizontal legend row below header when >1 series (never collides with title)
   if (normalizedSeries.length > 1) {
-    const legSz = compact ? 13 : 14
-    const itemW = Math.min(168, Math.floor(innerW / normalizedSeries.length))
+    const legSz = compact ? 13 : opts.largeLabels ? 23 : 14
+    const itemW = Math.min(opts.largeLabels ? 516 : 168, Math.floor(innerW / normalizedSeries.length))
     normalizedSeries.forEach((s, si) => {
       const lx = innerX + si * itemW
       const color = s.color || T.palette[si % T.palette.length]
       nodes.push({ tipe: 'kotak', x: Math.round(lx), y: nextY + 3, w: 12, h: 12, radius: 3, fill: color })
       nodes.push({ tipe: 'teks', x: Math.round(lx + 18), y: nextY, w: Math.max(40, itemW - 24), teks: T.label(s.name || `Series ${si + 1}`, Math.max(6, Math.floor((itemW - 24) / (legSz * 0.6)))), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
     })
-    nextY += 26
+    nextY += opts.largeLabels && !compact ? 52 : 26
   }
 
-  const yAxisW = compact ? 68 : 76, xAxisH = compact ? 32 : 38
-  const tickSz = compact ? 13 : 14
+  const large = opts.largeLabels && !compact
+  const yAxisW = compact ? 68 : large ? 166 : 76, xAxisH = compact ? 32 : large ? 60 : 38
+  const tickSz = compact ? 13 : large ? 24 : 14
   const plotX = innerX + yAxisW, plotY = nextY + 8
   const plotW = Math.max(120, innerW - yAxisW - 8)
   const plotH = Math.max(100, (y + h - pad) - plotY - xAxisH)
@@ -330,7 +331,7 @@ function buildLineChart(opts, T) {
     nodes.push({ tipe: 'path', nama: `${s.name || 'Series'} Line`, x: plotX, y: plotY, w: plotW, h: plotH, vb: [plotW, plotH], d: lineD, fill: null, garis: { tebal: compact ? 3 : 4, warna: color }, ujung: 'bulat' })
     pts.forEach(([px, py], i) => {
       const isHi = si === 0 && opts.highlightIndex === i
-      const r = isHi ? 7 : 5
+      const r = large ? (isHi ? 13 : 9) : (isHi ? 7 : 5)
       nodes.push({ tipe: 'elips', nama: `Pt ${i + 1}`, x: Math.round(plotX + px - r), y: Math.round(plotY + py - r), w: r * 2, h: r * 2, fill: color, garis: { tebal: 2, warna: T.bg } })
     })
   })
@@ -344,7 +345,9 @@ function buildLineChart(opts, T) {
     const tickIndices = []
     for (let i = 0; i < nLbl; i += step) tickIndices.push(i)
     if (tickIndices.at(-1) !== nLbl - 1 && nLbl > 1) tickIndices[tickIndices.length - 1] = nLbl - 1
-    const slotW = Math.floor(plotW / Math.max(1, tickIndices.length))
+    // Edge labels are aligned inward, so their boxes share half a tick with the next label.
+    const spacing = plotW * step / Math.max(1, nLbl - 1)
+    const slotW = Math.floor(Math.min(plotW / tickIndices.length, spacing * 2 / 3))
     const lblW = Math.max(32, slotW - 6)
     const maxChars = Math.max(3, Math.floor(lblW / (tickSz * 0.6)))
     tickIndices.forEach((i, ti) => {
@@ -353,7 +356,7 @@ function buildLineChart(opts, T) {
       const isLast = ti === tickIndices.length - 1 && tickIndices.length > 1
       const lx = isFirst ? plotX : isLast ? (plotX + plotW - lblW) : Math.max(plotX, Math.min(plotX + plotW - lblW, Math.round(plotX + px - lblW / 2)))
       const align = isFirst ? 'kiri' : isLast ? 'kanan' : 'tengah'
-      nodes.push({ tipe: 'teks', x: lx, y: plotY + plotH + 10, w: lblW, teks: T.label(xLabels[i], maxChars), font: T.bodyFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: align, lh: 1.15 })
+      nodes.push({ tipe: 'teks', x: lx, y: plotY + plotH + (large ? 20 : 10), w: lblW, teks: T.label(xLabels[i], maxChars), font: T.bodyFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: align, lh: 1.15 })
     })
   }
 

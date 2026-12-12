@@ -142,6 +142,21 @@ test('Brand Kit: multi-brand CRUD, validation, asset import, contrast-safe apply
   }
 })
 
+test('Font QA distinguishes a failed load from an invalid family and reports the default by name', () => {
+  const elemen = ['Fraunces', undefined, 'Inter', 'Fraunces'].map((font, i) => ({
+    id: 't' + i, tipe: 'teks', x: 56, y: 64 + 80 * i, w: 400, teks: 'Test', font, ukuran: 26, warna: '#111111'
+  }))
+  const doc = { artboards: [{ id: 'a1', w: 794, h: 1123, bg: '#FFFFFF', elemen }] }
+  const check = fontGagal => periksa(doc, { layoutTeks: mockLayout, fontStr: mockFontStr, fontGagal }).saran
+    .filter(s => s.startsWith('Font "'))
+  assert.deepEqual(check(() => false), [])
+  const warnings = check(el => el.font !== 'Inter')
+  assert.equal(warnings.length, 2)
+  assert.match(warnings.join(' '), /"Fraunces" could not be loaded/)
+  assert.match(warnings.join(' '), /"Plus Jakarta Sans" could not be loaded/)
+  assert.doesNotMatch(warnings.join(' '), /undefined|was not found/)
+})
+
 test('Visual QA (lint.js): scores clean design high and catches gradient contrast, lh, icon overlap, margins, hierarchy, alignment, and brand fonts', () => {
   // 1. Clean Swiss Editorial artboard → 0 issues, high score
   const cleanDoc = {
