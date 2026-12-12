@@ -1,6 +1,7 @@
 // Pure OOXML writer shared by Node and the standalone/cloud editor.
 // Hosts supply only an image resolver and a ZIP container.
 import { tinggiServer } from './layout.js'
+import { photoRect } from './photo-frame.js'
 
 // ---------- XML & Color Helpers ----------
 const escXml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
@@ -164,6 +165,18 @@ function svgPathToOoxml(d, vbW, vbH) {
 }
 
 // ---------- Build Slide XML ----------
+// Only unwrap the lossless raster envelope produced by the Cloud renderer.
+// Paths, screenshot mockups and SVGs with their own viewports remain SVG.
+function officePicture(img) {
+  if (img.ext!=='svg' || img.buf.length>8*1024*1024) return img
+  const svg=new TextDecoder().decode(img.buf)
+  const match=/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="(\d+)" height="(\d+)" viewBox="0 0 \1 \2"><image width="\1" height="\2" preserveAspectRatio="none" href="data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})"\/><\/svg>$/.exec(svg)
+  if (!match) return img
+  const encoded=match[4]
+  const buf=typeof Uint8Array.fromBase64==='function' ? Uint8Array.fromBase64(encoded) : Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))
+  return {buf,ext:match[3]==='jpeg'?'jpg':'png'}
+}
+
 function buildSlideXml(ab, emuPerPx, mediaCollector, resolveImageBytes) {
   const spList = []
   let shapeId = 2
@@ -183,15 +196,19 @@ function buildSlideXml(ab, emuPerPx, mediaCollector, resolveImageBytes) {
       const sid = shapeId++
       const text = el.kapital ? String(el.teks ?? '').toUpperCase() : String(el.teks ?? '')
       const algn = el.rata === 'tengah' ? 'ctr' : el.rata === 'kanan' ? 'r' : 'l'
-      const sz = Math.max(600, Math.round((el.ukuran || 32) * 0.75 * (emuPerPx / 6350) * 100))
+      // DrawingML font sizes, tracking and fixed leading use hundredths of
+      // a point. Convert with the same scale as the shapes (12,700 EMU/pt).
+      const points100 = px => Math.round(px * emuPerPx / 127)
+      const sizePx = Number(el.ukuran) || 32
+      const sz = Math.max(100, Math.min(400000,points100(sizePx)))
       const bold = (el.tebal || 400) >= 600 ? '1' : '0'
       const ital = el.miring ? '1' : '0'
-      const spc = el.spasi ? ` spc="${Math.round(Number(el.spasi) * 75)}"` : ''
-      const lnPct = Math.max(80000, Math.min(250000, Math.round((el.lh || 1.2) * 100000)))
+      const spc = el.spasi ? ` spc="${points100(Number(el.spasi))}"` : ''
+      const leading = Math.max(100, points100(sizePx * (Number(el.lh) || 1.2)))
       const font = escXml(el.font || 'Plus Jakarta Sans')
       const hex = cleanHex(el.warna || '#101634') || '101634'
       const paragraphs = text.split('\n').map(line =>
-        `<a:p><a:pPr algn="${algn}"><a:lnSpc><a:spcPct val="${lnPct}"/></a:lnSpc></a:pPr>` +
+        `<a:p><a:pPr algn="${algn}"><a:lnSpc><a:spcPts val="${leading}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>` +
         (line
           ? `<a:r><a:rPr lang="en-US" sz="${sz}" b="${bold}" i="${ital}"${spc} dirty="0"><a:solidFill><a:srgbClr val="${hex}">${alphaXml(op)}</a:srgbClr></a:solidFill><a:latin typeface="${font}"/><a:ea typeface="${font}"/><a:cs typeface="${font}"/></a:rPr><a:t>${escXml(line)}</a:t></a:r>`
           : `<a:endParaRPr lang="en-US" sz="${sz}"/>`) +
@@ -200,7 +217,7 @@ function buildSlideXml(ab, emuPerPx, mediaCollector, resolveImageBytes) {
       spList.push(
         `<p:sp><p:nvSpPr><p:cNvPr id="${sid}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
         `<p:spPr>${xfrm(x, y, w, Math.max(h + 8, 24), el.rotasi)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>` +
-        `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:spAutoFit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody></p:sp>`
+        `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody></p:sp>`
       )
     } else if (el.tipe === 'kotak' || el.tipe === 'elips' || (el.tipe === 'grup' && (el.fill || el.garis?.tebal))) {
       const sid = shapeId++
@@ -228,7 +245,13 @@ function buildSlideXml(ab, emuPerPx, mediaCollector, resolveImageBytes) {
       const img = resolveImageBytes(el.src)
       if (!img) continue
       const sid = shapeId++
-      const media = mediaCollector(img.ext, img.buf, el.src)
+      const frame=el.fit==='contain'?null:photoRect(el.photo,w,h)
+      const contain=el.fit==='contain' && Number.isFinite(el.photo?.aspect) && el.photo.aspect>0
+      const picW=contain?Math.min(w,h*el.photo.aspect):w
+      const picH=contain?picW/el.photo.aspect:h
+      const [l,t,r,b]=frame?.crop || [0,0,0,0]
+      const crop=frame ? `<a:srcRect l="${l}" t="${t}" r="${r}" b="${b}"/>` : ''
+      const media = mediaCollector(img.ext, img.buf, el.src, Boolean(el.photo))
       const rId = `rId${slideRels.length + 2}`
       slideRels.push({ id: rId, type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target: `../media/${media.fileName}` })
       const geom = el.radius > 0
@@ -236,8 +259,8 @@ function buildSlideXml(ab, emuPerPx, mediaCollector, resolveImageBytes) {
         : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
       spList.push(
         `<p:pic><p:nvPicPr><p:cNvPr id="${sid}" name="${name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
-        `<p:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-        `<p:spPr>${xfrm(x, y, w, h, el.rotasi)}${geom}</p:spPr></p:pic>`
+        `<p:blipFill><a:blip r:embed="${rId}"/>${crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+        `<p:spPr>${xfrm(x+(w-picW)/2,y+(h-picH)/2,picW,picH,el.rotasi)}${geom}</p:spPr></p:pic>`
       )
     }
   }
@@ -284,7 +307,13 @@ export function pptxEntries(doc, resolveImageBytes, artboard) {
   const mediaFiles = []
   const usedExts = new Set()
   const mediaIndex = new Map()
-  const addMedia = (ext, buf, src) => {
+  const addMedia = (ext, buf, src, photo) => {
+    if (photo && ext==='svg') {
+      if (mediaIndex.has(src)) return mediaIndex.get(src)
+      const raster = officePicture({ext,buf})
+      ext=raster.ext
+      buf=raster.buf
+    }
     // Reuse repeated raster references, never merge separate editable
     // SVG frames (even if two scenes temporarily have identical pixels).
     const reusable = ext==='png' || ext==='jpg'

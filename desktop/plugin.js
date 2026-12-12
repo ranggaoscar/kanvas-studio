@@ -98,9 +98,17 @@ const mctx = () => _mctx || (_mctx = document.createElement('canvas').getContext
 const namaFont = f => String(f || 'Plus Jakarta Sans').replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Plus Jakarta Sans'
 const abTokens = (ab, doc = S.doc) => (doc?.tokens || ab?.tokens) ? mergeTokens(doc?.tokens, ab?.tokens) : null
 const fontAktif = (el, tokens = null) => namaFont(tokens ? resolveTokenValue(el.font, tokens, 'Plus Jakarta Sans') : el.font)
-const fontStr = (el, tokens = null) => `${el.miring ? 'italic ' : ''}${el.tebal || 400} ${el.ukuran || 32}px "${fontAktif(el, tokens)}", sans-serif`
+function fontFallback(name) {
+  if (/^(Georgia|Times New Roman|Playfair Display|Instrument Serif|DM Serif Display|Cormorant Garamond|Lora)$/i.test(name)) return '"Liberation Serif", "Noto Serif", serif'
+  if (/Mono|Consolas|Courier/i.test(name)) return '"Liberation Mono", monospace'
+  return 'sans-serif'
+}
+const fontStr = (el, tokens = null) => {
+  const name=fontAktif(el,tokens)
+  return `${el.miring ? 'italic ' : ''}${el.tebal || 400} ${el.ukuran || 32}px "${name}", ${fontFallback(name)}`
+}
 // Font apa pun dari Google Fonts dimuat otomatis saat pertama dipakai. Font sistem tidak diunduh.
-const FONT_SISTEM = new Set(['Segoe UI', 'Arial', 'Georgia', 'Impact', 'Times New Roman', 'Courier New', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Helvetica', 'system-ui', 'sans-serif', 'serif', 'monospace'])
+const FONT_SISTEM = new Set(['Segoe UI', 'Arial', 'Georgia', 'Consolas', 'Impact', 'Times New Roman', 'Courier New', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Helvetica', 'system-ui', 'sans-serif', 'serif', 'monospace'])
 const FONT_POPULER = ['Plus Jakarta Sans', 'Inter', 'Poppins', 'Montserrat', 'DM Sans', 'Manrope', 'Outfit', 'Sora', 'Space Grotesk', 'Urbanist', 'Lexend', 'Figtree', 'Nunito', 'Rubik', 'Work Sans', 'Raleway', 'Lato', 'Open Sans', 'Roboto', 'Barlow', 'Archivo', 'Syne', 'Unbounded', 'Bricolage Grotesque', 'Instrument Sans', 'Playfair Display', 'DM Serif Display', 'Fraunces', 'Instrument Serif', 'Cormorant Garamond', 'Libre Baskerville', 'Lora', 'Merriweather', 'Bebas Neue', 'Anton', 'Oswald', 'Archivo Black', 'Abril Fatface', 'Righteous', 'Pacifico', 'Caveat', 'Dancing Script', 'Permanent Marker', 'Space Mono', 'JetBrains Mono', 'IBM Plex Mono', 'Segoe UI', 'Arial', 'Georgia', 'Impact']
 const FONT = {}   // "Nama|tebal|miring" → 'muat' | 'ok' | 'gagal'
 function muatFont(font, tebal = 400, miring = false) {
@@ -1949,7 +1957,7 @@ function chartSvgString(el, tokens = null) {
         parts.push(`<path d="M${cx} ${cy} L${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z" fill="${xml(col)}"/>`)
       }
       const ly = top + 24 + i * 32, lx = cx + r + 42
-      parts.push(`<rect x="${lx}" y="${ly - 11}" width="12" height="12" rx="3" fill="${xml(col)}" opacity="${i === 0 ? 1 : Math.max(0.3, 0.9 - i * 0.18)}"/><text x="${lx + 20}" y="${ly}" font-family="${xml(font)}, sans-serif" font-size="14" font-weight="600" fill="${xml(ink)}">${xml(d.label)}: ${xml(d.value)}${xml(unit)}</text>`)
+      parts.push(`<rect x="${lx}" y="${ly - 11}" width="12" height="12" rx="3" fill="${xml(col)}" opacity="${i === 0 ? 1 : Math.max(0.3, 0.9 - i * 0.18)}"/><text x="${lx + 20}" y="${ly}" font-family="${xml(font)}, sans-serif" font-size="14" font-weight="600" fill="${xml(ink)}">${xml(d.label)}: ${xml(formatChartValue(d.value,unit))}</text>`)
       ang = a2
     })
   } else if (ct === 'line') {
@@ -1959,7 +1967,7 @@ function chartSvgString(el, tokens = null) {
     parts.push(`<path d="${pathD}" fill="none" stroke="${xml(accent)}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`)
     pts.forEach(([x, y], i) => {
       parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${xml(accent)}" stroke="${xml(surface)}" stroke-width="2"/>`)
-      parts.push(`<text x="${x.toFixed(1)}" y="${(y - 12).toFixed(1)}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(items[i].value)}${xml(unit)}</text>`)
+      parts.push(`<text x="${x.toFixed(1)}" y="${(y - 12).toFixed(1)}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(formatChartValue(items[i].value,unit))}</text>`)
       parts.push(`<text x="${x.toFixed(1)}" y="${top + plotH + 22}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" fill="${xml(muted)}">${xml(items[i].label)}</text>`)
     })
   } else if (ct === 'hbar') {
@@ -1968,7 +1976,7 @@ function chartSvgString(el, tokens = null) {
       const bw = Math.max(6, Math.round((Math.max(0, Number(d.value) || 0) / maxV) * barArea)), ry = top + i * rowH + 6, bh = Math.max(14, rowH - 14)
       parts.push(`<text x="${pad}" y="${ry + bh * 0.72}" font-family="${xml(font)}, sans-serif" font-size="14" font-weight="600" fill="${xml(ink)}">${xml(String(d.label || '').slice(0, 18))}</text>`)
       parts.push(`<rect x="${pad + lblW}" y="${ry}" width="${bw}" height="${bh}" rx="6" fill="${xml(i === 0 ? accent : ink)}" opacity="${i === 0 ? 1 : 0.72}"/>`)
-      parts.push(`<text x="${pad + lblW + bw + 8}" y="${ry + bh * 0.72}" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(d.value)}${xml(unit)}</text>`)
+      parts.push(`<text x="${pad + lblW + bw + 8}" y="${ry + bh * 0.72}" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(formatChartValue(d.value,unit))}</text>`)
     })
   } else {
     const gap = Math.max(10, Math.min(28, Math.round(plotW * 0.04))), bw = Math.max(16, Math.floor((plotW - gap * (items.length - 1)) / items.length))
@@ -1978,7 +1986,7 @@ function chartSvgString(el, tokens = null) {
       const v = Math.max(0, Number(d.value) || 0), bh = Math.max(6, Math.round((v / maxV) * (plotH - 26))), bx = pad + i * (bw + gap), by = top + plotH - bh
       const isHi = v === peak
       parts.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="${xml(isHi ? accent : ink)}" opacity="${isHi ? 1 : 0.65}"/>`)
-      parts.push(`<text x="${bx + bw / 2}" y="${by - 8}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(d.value)}${xml(unit)}</text>`)
+      parts.push(`<text x="${bx + bw / 2}" y="${by - 8}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" font-weight="700" fill="${xml(ink)}">${xml(formatChartValue(d.value,unit))}</text>`)
       parts.push(`<text x="${bx + bw / 2}" y="${top + plotH + 22}" text-anchor="middle" font-family="${xml(font)}, sans-serif" font-size="13" fill="${xml(muted)}">${xml(String(d.label || '').slice(0, 12))}</text>`)
     })
   }
@@ -2028,7 +2036,10 @@ async function gambarAb(ab, skala, samples = null) {
         g.save(); bentuk(g, { radius: el.radius }, el.x, el.y, w, hh); g.clip()
         const iw = gm.im.naturalWidth, ih = gm.im.naturalHeight
         const s = el.fit === 'contain' ? Math.min(w / iw, hh / ih) : Math.max(w / iw, hh / ih)
-        g.drawImage(gm.im, el.x + (w - iw * s) / 2, el.y + (hh - ih * s) / 2, iw * s, ih * s); g.restore()
+        const frame=el.fit==='contain'?null:photoRect(el.photo,w,hh)
+        if(frame)g.drawImage(gm.im,el.x+frame.left,el.y+frame.top,frame.width,frame.height)
+        else g.drawImage(gm.im, el.x + (w - iw * s) / 2, el.y + (hh - ih * s) / 2, iw * s, ih * s)
+        g.restore()
       }
     }
     g.restore()
@@ -2069,10 +2080,11 @@ async function svgAb(ab) {
     else if (el.tipe === 'teks') {
       const L = layoutTeks(el), anchor = el.rata === 'tengah' ? 'middle' : el.rata === 'kanan' ? 'end' : 'start'
       const tx = el.rata === 'tengah' ? X + w / 2 : el.rata === 'kanan' ? X + w : X
-      body.push(`<text font-family="${xml(el.font || 'Plus Jakarta Sans')}, sans-serif" font-size="${svgN(el.ukuran || 32)}" font-weight="${svgN(el.tebal || 400)}"${el.miring ? ' font-style="italic"' : ''} letter-spacing="${svgN(el.spasi)}" fill="${svgW(el.warna, '#101634')}" text-anchor="${anchor}" dominant-baseline="central"${op}${tr}>${L.lines.map((ln, i) => `<tspan x="${tx}" y="${Y + L.lh * i + L.lh / 2}">${xml(ln)}</tspan>`).join('')}</text>`)
+      body.push(`<text font-family="${xml(el.font || 'Plus Jakarta Sans')}, ${xml(fontFallback(el.font))}" font-size="${svgN(el.ukuran || 32)}" font-weight="${svgN(el.tebal || 400)}"${el.miring ? ' font-style="italic"' : ''} letter-spacing="${svgN(el.spasi)}" fill="${svgW(el.warna, '#101634')}" text-anchor="${anchor}" dominant-baseline="central"${op}${tr}>${L.lines.map((ln, i) => `<tspan x="${tx}" y="${Y + L.lh * i + L.lh / 2}">${xml(ln)}</tspan>`).join('')}</text>`)
     } else if (el.tipe === 'gambar' && S.img[el.src]?.url) {
       defs.push(`<clipPath id="c${n}"><rect x="${X}" y="${Y}" width="${w}" height="${hh}" rx="${R}"/></clipPath>`)
-      body.push(`<image href="${xml(S.img[el.src].url)}" x="${X}" y="${Y}" width="${w}" height="${hh}" preserveAspectRatio="xMidYMid ${el.fit === 'contain' ? 'meet' : 'slice'}" clip-path="url(#c${n})"${op}${tr}/>`)
+      const frame=el.fit==='contain'?null:photoRect(el.photo,w,hh)
+      body.push(`<image href="${xml(S.img[el.src].url)}" x="${X+(frame?.left||0)}" y="${Y+(frame?.top||0)}" width="${frame?.width||w}" height="${frame?.height||hh}" preserveAspectRatio="xMidYMid ${el.fit === 'contain' ? 'meet' : 'slice'}" clip-path="url(#c${n})"${op}${tr}/>`)
     }
   })
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${svgN(ab.w)}" height="${svgN(ab.h)}" viewBox="0 0 ${svgN(ab.w)} ${svgN(ab.h)}"><defs>${defs.join('')}</defs>${body.join('')}</svg>`
@@ -2572,17 +2584,111 @@ function useQaSamples(doc) {
   return result?.doc===doc && result.revision===revision ? result.samples : null
 }
 
+/* <photo-frame> */
+// One source rectangle shared by the canvas, SVG, print renderer and DrawingML.
+function photoRect(photo,w,h,aspect=photo?.aspect) {
+  if (!photo || !(w>0 && h>0 && aspect>0) || !Number.isFinite(aspect)) return null
+  const clamp=(x,min,max)=>Math.max(min,Math.min(x,max))
+  const zoom=clamp(Number(photo.zoom)||1,1,2.4)
+  const width=Math.max(w,h*aspect)*zoom, height=width/aspect
+  const focus=(v)=>Number.isFinite(v) ? clamp(v,0,1) : .5
+  const left=clamp(w/2-width*focus(photo.x),w-width,0)
+  const top=clamp(h/2-height*focus(photo.y),h-height,0)
+  const crop=[-left/width,-top/height,1-(w-left)/width,1-(h-top)/height]
+    .map(n=>clamp(Math.round(n*100000),0,99999))
+  return {left,top,width,height,crop}
+}
+
+// The alternatives hold geometry only. Never restore stale text, source paths,
+// colours, or layer IDs when the user changes their mind about the composition.
+function coverVariant(ab,review,name) {
+  if(!ab || !review || ab.id!==review.artboard || ab.w!==review.width || ab.h!==review.height ||
+      !Array.isArray(review.candidates) || !['split','folio','panorama'].includes(name)) return null
+  const choice=review.candidates.find(c=>c?.name===name)
+  if(!Array.isArray(choice?.boxes)||choice.boxes.length!==ab.elemen.length||choice.issues) return null
+  const byId=new Map(ab.elemen.map(e=>[e.id,e]))
+  const next=[]
+  for(const box of choice.boxes) {
+    const e=byId.get(box?.id)
+    if(!e || e.kunci || e.induk || e.tipe!==box.tipe || ![box.x,box.y,box.w].every(Number.isFinite) ||
+      box.x<0 || box.y<0 || box.w<=0 || box.x+box.w>ab.w || box.y>=ab.h) return null
+    const layer={...e,x:box.x,y:box.y,w:box.w}
+    if (e.tipe==='teks') {
+      if (!Number.isFinite(box.ukuran) || box.ukuran<10 || box.ukuran>ab.h) return null
+      layer.ukuran=box.ukuran
+    } else {
+      if (!Number.isFinite(box.h) || box.h<=0 || box.y+box.h>ab.h) return null
+      layer.h=box.h
+    }
+    next.push(layer)
+    byId.delete(e.id)
+  }
+  return {...ab,elemen:next}
+}
+/* </photo-frame> */
+/* <chart-label> */
+// Shared by the chart preview, editable layers and exports.
+function formatChartValue(value, unit = '', locale) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return String(value ?? '')
+  const u = String(unit || '').trim().replace(/\s+/g,' ')
+  const idr = /^(?:rp\.?|idr)(?:\s*(jt|juta|rb|ribu|miliar|milyar|triliun))?$/i.exec(u)
+  const digits = n.toLocaleString(idr ? 'id-ID' : locale || 'en-US',{ maximumFractionDigits: 2 })
+  if (idr) return digits.replace(/^(-?)/,'$1Rp') + (idr[1] ? ' '+idr[1].toLowerCase() : '')
+  if (/^[$€£¥]$/.test(u)) return u + digits
+  if (!u || /^[%‰°]|^[kKMBx×]$/.test(u)) return digits + u
+  return digits + ' ' + u
+}
+/* </chart-label> */
 /* <brief-check> */
 // Shared by the editor and server. Store only the anchors, never the original brief.
+function hasBrokenCopy(text) {
+  return /\[object\s+(?:Object|Array)\]/i.test(String(text ?? ''))
+}
+
+const moneyScales = {rb:1e3,ribu:1e3,jt:1e6,juta:1e6,miliar:1e9,milyar:1e9,triliun:1e12}
+const moneyTokens = /(?:\b(?:rp|idr)\.?\s*)?\d+(?:[.,]\d+)*(?:\s*(?:triliun|miliar|milyar|juta|ribu|jt|rb)\b)?/gi
+
+function rupiah(raw, scale=1) {
+  const match = raw.toLowerCase().replace(/\s/g,'').match(/^(?:rp\.?|idr)?(\d+(?:[.,]\d+)*)([a-z]*)$/)
+  if (!match) return null
+  const digits=match[1], factor=moneyScales[match[2]] || scale
+  const n = /^\d{1,3}([.,]\d{3})+$/.test(digits) ? Number(digits.replace(/[.,]/g,'')) : Number(digits.replace(',','.'))
+  const amount = Math.round(n*factor)
+  return Number.isSafeInteger(amount) ? amount : null
+}
+
+// A bare 98 is only a valid shorthand for 98,000,000 when a scale is
+// present on the same page, e.g. "Penjualan (Rp juta)" or "Juta rupiah".
+function monetaryLabels(pages) {
+  const result=new Set()
+  for (const lines of pages) {
+    const scales=new Set()
+    for (const line of lines) {
+      for (const m of line.matchAll(/(?:\brp\s*|\bidr\s*|\b(?:dalam|skala)\s+|\()(juta|jt|ribu|rb|miliar|milyar|triliun)\b|\b(juta|jt|ribu|rb|miliar|milyar|triliun)\s*(?:rupiah|rp|idr)\b/g))
+        scales.add(moneyScales[m[1]||m[2]])
+    }
+    for (const line of lines) for (const m of line.matchAll(moneyTokens)) {
+      const raw=m[0]
+      if (/\d[:./-]$/.test(line.slice(0,m.index)) || /^(?:\s*%|[:/]\d)/.test(line.slice(m.index+raw.length))) continue
+      if (/[a-z]/.test(raw) || /^\d{1,3}(?:[.,]\d{3})+$/.test(raw)) result.add(rupiah(raw))
+      else if (scales.size===1 && !/\w/.test(line[m.index-1]||'')) result.add(rupiah(raw,[...scales][0]))
+    }
+  }
+  return result
+}
+
 function checkCopy(doc, brief = {}) {
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase()
     .replace(/\s+/g, ' ').trim()
     .replace(/\brp\.?\s*(?=\d)/g, 'rp')
     .replace(/(\d)\s+(?=%|juta\b|ribu\b|miliar\b|unit\b|km\b)/g, '$1')
-  const lines = (doc.artboards || []).flatMap(a => (a.elemen || [])
-    .filter(e => e.tipe === 'teks' && !e.hidden && e.opacity !== 0)
+  const pages = (doc.artboards || []).map(a => (a.elemen || [])
+    .filter(e => e.tipe === 'teks' && !e.hidden && !e.sembunyi && e.opacity !== 0)
     .map(e => normalize(e.teks)))
+  const lines=pages.flat()
   const content = lines.join('|')
+  let amounts
   const missing = []
   for (const item of Array.isArray(brief.facts) ? brief.facts.slice(0,32) : []) {
     const fact = normalize(item)
@@ -2593,7 +2699,14 @@ function checkCopy(doc, brief = {}) {
       const right = content.slice(at + fact.length, at + fact.length + 2)
       if (!/\d[.,:]?$/.test(left) && !/^[.,:]?\d/.test(right)) { found = true; break }
     }
-    if (!found) missing.push(String(item))
+    if (!found) {
+      const amount=rupiah(fact)
+      if (amount !== null && (amount >= 1e5 || /^rp/.test(fact))) {
+        amounts ??= monetaryLabels(pages)
+        if (amounts.has(amount)) continue
+      }
+      missing.push(String(item))
+    }
   }
   if (brief.title && !lines.join(' ').includes(normalize(brief.title))) missing.unshift(String(brief.title))
   return missing
@@ -2601,8 +2714,11 @@ function checkCopy(doc, brief = {}) {
 
 function checkBrief(doc) {
   const brief = doc.meta?.brief
-  if (!brief) return []
   const issues = []
+  for (const [i,page] of (doc.artboards||[]).entries()) {
+    if (page.elemen?.some(e=>e.tipe==='teks'&&!e.sembunyi&&hasBrokenCopy(e.teks))) issues.push('Teks rusak di halaman '+(i+1)+'. Periksa sebelum ekspor.')
+  }
+  if (!brief) return issues
   for (const warning of Array.isArray(brief.unitWarnings) ? brief.unitWarnings.slice(0,32) : []) {
     const page = doc.artboards[Number(/^Slide (\d+) /.exec(warning)?.[1])-1]
     if (page && !page.elemen.some(e => e.tipe === 'teks' &&
@@ -3463,6 +3579,8 @@ function ElView({ el: rawEl, tokens }) {
   if (el.tipe === 'gambar') {
     const gm = gambar(el.src)
     Object.assign(st, { borderRadius: el.radius || 0, overflow: 'hidden', background: gm ? `center/${el.fit === 'contain' ? 'contain' : 'cover'} no-repeat url("${gm.url}")` : 'repeating-conic-gradient(#e9ebf2 0 25%, #f7f8fb 0 50%) 0 0/24px 24px' })
+    const photo=el.fit==='contain'?null:photoRect(el.photo,w,hh)
+    if(gm && photo)Object.assign(st,{backgroundPosition:photo.left+'px '+photo.top+'px',backgroundSize:photo.width+'px '+photo.height+'px'})
     return h('div', { 'data-id': el.id, style: st }, gm ? null : h('div', { className: 'kv-ph' }, S.img[el.src]?.status === 'gagal' ? 'Image not found' : 'Loading image…'))
   }
   return null
@@ -3799,7 +3917,7 @@ function Kanvas() {
     if (f && terkunci(f.ab, f.el)) return
     if (f?.el.tipe === 'path' && f.el.titik && !f.el.rotasi) { e.preventDefault(); S.sel = [id]; S.editTitik = id; S.titikSel = null; emit(); return }
     if (f?.el.tipe === 'teks') { e.preventDefault(); S.sel = [id]; S.edit = id; emit() }
-    else if (f?.el.tipe === 'gambar') pilihGambar(g => ubah(() => { f.el.src = g.src }))
+    else if (f?.el.tipe === 'gambar') pilihGambar(g => ubah(() => { f.el.src = g.src; f.el.photo={aspect:g.w/g.h} }))
     else if (e.target.closest?.('[data-ablabel]')) fitAb(abById(e.target.closest('[data-ablabel]').dataset.ablabel))
   }
   const z = S.zoom
@@ -4204,7 +4322,15 @@ function PanelKanan() {
     el.tipe === 'gambar' && !multi ? h(Fragment, null,
       h('div', { className: 'kv-sectitle' }, 'Image'),
       h(SelF, { label: 'Fit', nilai: el.fit || 'cover', set: v => set(() => { el.fit = v }), opsi: [{ v: 'cover', l: 'Fill (crop)' }, { v: 'contain', l: 'Fit (whole image)' }] }),
-      h(Button, { variant: 'secondary', size: 'sm', onClick: () => pilihGambar(g => ubah(() => { el.src = g.src })) }, 'Replace image…')) : null,
+      el.photo && el.fit!=='contain' ? h('div',{className:'kv-photo-crop'},
+        [['zoom','Zoom',100,240,100],['x','Fokus horizontal',0,100,50],['y','Fokus vertikal',0,100,50]].map(([key,label,min,max,initial])=>{
+          const value=Number.isFinite(el.photo[key])?Math.round(el.photo[key]*100):initial
+          return h('label',{key},h('span',null,label,h('b',null,value+'%')),
+            h('input',{type:'range','aria-label':label,min,max,value,step:1,
+              onChange:event=>{const n=Number(event.target.value)/100;ubah(()=>{el.photo[key]=n},true)}}))
+        }),
+        h('button',{type:'button',className:'kv-ghost',onClick:()=>set(()=>{el.photo={aspect:el.photo.aspect,x:.5,y:.5,zoom:1}})},'Atur ulang potongan')) : null,
+      h(Button, { variant: 'secondary', size: 'sm', onClick: () => pilihGambar(g => ubah(() => { el.src = g.src; el.photo={aspect:g.w/g.h} })) }, 'Replace image…')) : null,
     h('div', { className: 'kv-sectitle' }, 'Arrange'),
     h('div', { className: 'kv-btnrow kv-susun' },
       h('button', { onClick: () => urutan('depan') }, 'To front'), h('button', { onClick: () => urutan('naik') }, 'Forward'),
@@ -4353,6 +4479,45 @@ function StudiKonsep({ study, close }) {
       count>1?h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:()=>add(true)},'Salin semua '+count+' halaman '+selected.key):null,
       h('button',{type:'button',className:'kv-ghost',disabled:!!selected.issues,onClick:()=>add(false)},count>1?'Salin halaman '+(page+1)+' '+selected.key:'Tambah salinan '+selected.key)))
 }
+function PilihSampulFoto({doc}) {
+  const review=doc.meta.coverReview,ab=doc.artboards[0]
+  const grid=useRef(null)
+  const [width,resize]=useState(96)
+  const [active,choose]=useState(review.layout)
+  const labels={split:'Berdampingan',folio:'Bingkai',panorama:'Panorama'}
+  const variants=['split','folio','panorama'].map(name=>{
+    const board=coverVariant(ab,review,name)
+    const valid=board && !hitungQaCepat({...doc,artboards:[board]}).masalah.length
+    return {name,board,valid}
+  })
+  useEffect(()=>{
+    const obs=new ResizeObserver(([entry])=>resize(Math.max(40,Math.floor((entry.contentRect.width-14)/3)-12)))
+    obs.observe(grid.current)
+    return ()=>obs.disconnect()
+  },[])
+  const selected=variants.find(a=>a.name===active)
+  const close=()=>{S.modal=null;emit()}
+  function apply(){
+    if(!selected?.valid || S.doc!==doc || S.doc.artboards[0]!==ab) return close()
+    S.modal=null
+    ubah(d=>{
+      d.artboards[0]=selected.board
+      d.meta.coverReview.layout=active
+      S.ab=ab.id
+      S.sel=[]
+    })
+    fitAb(selected.board)
+    tulisAktif()
+  }
+  return h('div',{className:'kv-studies kv-photo-options'},
+    h('p',null,'Pilih komposisi sampul. Teks dan foto tetap sama. Perubahan ini gratis.'),
+    h('div',{className:'kv-study-grid',ref:grid},variants.map(({name,board,valid})=>
+      h('button',{type:'button',key:name,disabled:!valid,'aria-pressed':active===name,onClick:()=>choose(name)},
+        board ? h('span',{className:'kv-study-thumb'},h(Thumb,{ab:board,lebar:width})) : null,
+        h('strong',null,labels[name]),h('span',null,!valid?'Periksa layer':name===review.layout?'Aktif':'Pilih')))),
+    h('div',{className:'kv-mact'},h(Button,{variant:'secondary',size:'sm',onClick:close},'Tutup'),
+      h('button',{type:'button',className:'kv-ghost',disabled:active===review.layout||!selected?.valid,onClick:apply},'Terapkan sampul')))
+}
 function bukaStudi() {
   const study=S.doc.meta
   S.modal={judul:'Bandingkan tiga konsep',tanpaAksi:true,study:true,
@@ -4403,6 +4568,11 @@ function Atas({ diPane } = {}) {
       S.doc.meta.studies.every(a=>a?.w>0 && a.h>0 && Array.isArray(a.elemen) && a.elemen.every(e=>['teks','elips','kotak','path'].includes(e?.tipe) ||
         (e?.tipe==='gambar' && S.doc.artboards.some(b=>b.elemen.some(item=>item.tipe==='gambar' && item.src===e.src)))))
       ? h('button',{className:'kv-ghost kv-study-open',onClick:bukaStudi},'3 konsep') : null,
+    S.doc?.meta?.coverReview?.candidates?.length===3 && S.doc.artboards[0]?.id===S.doc.meta.coverReview.artboard ?
+      h('button',{className:'kv-ghost kv-cover-open',title:'Bandingkan sampul tanpa kredit',onClick:()=>{
+        S.modal={judul:'Pilih sampul',tanpaAksi:true,study:true,konten:h(PilihSampulFoto,{doc:S.doc})}
+        emit()
+      }},'Sampul') : null,
     h('div', { className: 'kv-tools' },
       ALAT.map(([id, ic, t]) => h('button', { key: id, title: t, className: S.tool === id ? 'on' : '', onClick: () => { S.tool = id; emit() } }, ic)),
       h('button', { title: 'Insert image', onClick: sisipGambar }, '🖼'),
@@ -5242,6 +5412,14 @@ const CSS = `
 .kv-study-choice input{margin:0;accent-color:var(--kv-acc)}
 .kv-study-choice button{margin-left:auto}
 .kv .kv-study-open{font-weight:700}
+.kv .kv-cover-open{font-weight:700}
+.kv-photo-crop{display:grid;gap:8px;margin:10px 0}
+.kv-photo-crop span{display:flex;justify-content:space-between;font-size:11.5px;line-height:1.5}
+.kv-photo-crop input{width:100%;margin:3px 0;accent-color:var(--kv-acc)}
+.kv-photo-crop b{font-variant-numeric:tabular-nums}
+.kv-photo-options .kv-study-grid button{padding:5px;overflow-wrap:anywhere}
+.kv-photo-options .kv-study-grid strong{font-size:12px}
+.kv-photo-options .kv-study-grid button:focus-visible{outline:2px solid var(--kv-acc);outline-offset:2px}
 .kv-kit-edit,.kv-kit-edit label{display:grid;gap:9px}
 .kv-kit-edit input{font:inherit;color:inherit;background:var(--ui-bg-primary);border:1px solid var(--ui-stroke-secondary);padding:9px;border-radius:6px;min-width:0}
 .kv-kit-edit [role=alert]{color:#c24328}

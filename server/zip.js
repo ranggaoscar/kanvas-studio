@@ -21,7 +21,9 @@ export function buildZip(entries) {
   let offset = 0
   for (const { name, data } of entries) {
     const nameBuf = Buffer.from(name, 'utf8')
-    const raw = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8')
+    const raw = data instanceof Uint8Array
+      ? Buffer.from(data.buffer,data.byteOffset,data.byteLength)
+      : Buffer.from(String(data),'utf8')
     const deflated = deflateRawSync(raw)
     const useDeflate = deflated.length < raw.length
     const body = useDeflate ? deflated : raw

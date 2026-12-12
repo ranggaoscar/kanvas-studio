@@ -1,4 +1,5 @@
 // Native Data Visualization generator for Kanvas Studio (P1).
+import { formatChartValue as fmtVal } from './chart-label.js'
 // Generates 100% standard, editable Kanvas Studio elements (grup, kotak, elips, path, teks)
 // for bar, hbar, line, donut, table, and process/flow diagram visuals — rendering identically
 // across Canvas 2D, SVG, PDF, PNG, and editable PPTX.
@@ -51,12 +52,6 @@ export function ensureInkContrast(fgHex, bgHex, minRatio = 4.6) {
     if (ratio(mix) >= minRatio) return '#' + mix.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase()
   }
   return bgL < 0.179 ? '#FFFFFF' : '#000000'
-}
-function fmtVal(v, unit = '') {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return String(v ?? '')
-  const s = Math.abs(n) >= 1000 && Number.isInteger(n) ? n.toLocaleString('en-US') : (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100))
-  return unit ? `${s}${unit}` : s
 }
 
 function mixHex(aHex, bHex, t) {
@@ -173,25 +168,31 @@ function buildBarChart(opts, T) {
   const innerX = x + pad, innerW = Math.max(200, w - pad * 2)
   const { nodes, nextY } = headerNodes(innerX, y + pad, innerW, opts, T, compact)
 
-  const valSz = compact ? 13 : 16
-  const lblSz = compact ? 13 : 15
-  const labelH = compact ? 30 : 38, topValH = compact ? 26 : 32
+  const large = opts.largeLabels && !compact
+  const valSz = compact ? 13 : large ? 30 : 16
+  const lblSz = compact ? 13 : large ? 26 : 15
+  const labelH = compact ? 30 : large ? 74 : 38, topValH = compact ? 26 : large ? 54 : 32
   const plotX = innerX, plotY = nextY + topValH
   const plotW = innerW, plotH = Math.max(96, (y + h - pad) - plotY - labelH)
-  const maxVal = Math.max(1, ...data.map(d => Math.max(0, Number(d.value) || 0)))
+  const values = data.map(d => Number(d.value) || 0)
+  const minVal = Math.min(0,...values), maxVal = Math.max(0,...values)
+  const span = maxVal-minVal || 1
+  const usableHeight = Math.max(30,plotH-(minVal<0?topValH:0))
+  const zeroY = plotY + Math.round((maxVal-minVal ? maxVal/span : 1)*usableHeight)
+  if (minVal<0) nodes.push({tipe:'kotak',nama:'Zero baseline',x:plotX,y:zeroY,w:plotW,h:2,fill:T.muted,dekoratif:true})
 
   // 4 horizontal gridlines
   for (let g = 0; g <= 3; g++) {
     const gy = Math.round(plotY + (plotH * g) / 3)
     nodes.push({
-      tipe: 'path', nama: `Grid ${g}`, x: plotX, y: gy, w: plotW, h: 2, vb: [plotW, 2],
+      tipe: 'path', nama: `Grid ${g}`, dekoratif:true, x: plotX, y: gy, w: plotW, h: 2, vb: [plotW, 2],
       d: `M0 1H${plotW}`, fill: null, garis: { tebal: g === 3 ? 2 : 1, warna: T.rule }, opacity: g === 3 ? 0.95 : 0.65
     })
   }
 
   const n = data.length
   const slotW = plotW / n
-  const barW = Math.max(18, Math.min(compact ? 54 : 104, Math.round(slotW * 0.54)))
+  const barW = Math.max(18, Math.min(compact ? 54 : large ? 184 : 104, Math.round(slotW * 0.54)))
   const lblW = Math.max(24, Math.floor(slotW - 6))
   const maxLblChars = Math.max(3, Math.floor(lblW / (lblSz * 0.62)))
   const maxValChars = Math.max(4, Math.floor(lblW / (valSz * 0.62)))
@@ -200,17 +201,17 @@ function buildBarChart(opts, T) {
   const hiInk = ensureInkContrast(T.accent, cardBg, 4.6)
 
   data.forEach((d, idx) => {
-    const val = Math.max(0, Number(d.value) || 0)
-    const bh = Math.max(6, Math.round((val / maxVal) * plotH))
+    const val = values[idx]
+    const bh = Math.round(Math.abs(val)/span*usableHeight)
     const bx = Math.round(plotX + idx * slotW + (slotW - barW) / 2)
-    const by = Math.round(plotY + plotH - bh)
+    const by = val>=0 ? zeroY-bh : zeroY
     const isHi = highlightIndex != null ? idx === highlightIndex : false
     const mutedBar = T.dark ? '#475569' : '#94A3B8'
     const color = d.color || (isHi ? T.accent : (highlightIndex != null ? mutedBar : T.palette[idx % T.palette.length]))
-    nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: bx, y: by, w: barW, h: bh, radius: compact ? 4 : 6, fill: color, opacity: highlightIndex != null && !isHi ? 0.65 : 1 })
+    if (bh) nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: bx, y: by, w: barW, h: bh, radius: compact ? 4 : 6, fill: color, opacity: highlightIndex != null && !isHi ? 0.65 : 1 })
     const lx = Math.round(plotX + idx * slotW + (slotW - lblW) / 2)
-    const valY = Math.max(nextY, by - Math.ceil(valSz * 1.2) - 6)
-    nodes.push({ tipe: 'teks', nama: `Value ${d.label}`, x: lx, y: valY, w: lblW, teks: T.label(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: valSz, tebal: isHi ? 700 : 600, warna: isHi ? hiInk : T.text, rata: 'tengah', lh: 1.15 })
+    const valY = val<0 ? by+bh+6 : Math.max(nextY, by - Math.ceil(valSz * 1.2) - 6)
+    nodes.push({ tipe: 'teks', nama: `Value ${d.label}`, x: lx, y: valY, w: lblW, teks: T.label(fmtVal(val, unit, opts.locale), maxValChars), font: T.monoFont, ukuran: valSz, tebal: isHi ? 700 : 600, warna: isHi ? hiInk : T.text, rata: 'tengah', lh: 1.15 })
     nodes.push({ tipe: 'teks', nama: `Label ${d.label}`, x: lx, y: plotY + plotH + 10, w: lblW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: lblSz, tebal: isHi ? 700 : 600, warna: isHi ? T.text : T.muted, rata: 'tengah', lh: 1.15 })
   })
 
@@ -230,14 +231,18 @@ function buildHBarChart(opts, T) {
   const { nodes, nextY } = headerNodes(innerX, y + pad, innerW, opts, T, compact)
 
   const fontSz = compact ? 13 : opts.largeLabels ? 26 : 16
-  const maxVal = Math.max(1, ...data.map(d => Math.max(0, Number(d.value) || 0)))
+  const values = data.map(d => Number(d.value) || 0)
+  const minVal = Math.min(0,...values), maxVal = Math.max(0,...values)
+  const span = maxVal-minVal || 1
   const labelW = Math.round(innerW * (compact ? 0.31 : 0.27))
   const valW = Math.round(innerW * (compact ? 0.23 : 0.17))
   const gap = compact ? 10 : 16
   const trackX = innerX + labelW + gap, trackW = Math.max(70, innerW - labelW - valW - gap * 2)
+  const zeroX = trackX + Math.round(-minVal/span*trackW)
   const availH = Math.max(100, (y + h - pad) - nextY)
+  if(minVal<0)nodes.push({tipe:'kotak',nama:'Zero baseline',x:zeroX,y:nextY,w:2,h:availH,fill:T.muted,dekoratif:true})
   const rowH = Math.max(30, Math.floor(availH / data.length))
-  const barH = Math.max(12, Math.min(compact ? 22 : 30, Math.round(rowH * 0.48)))
+  const barH = Math.max(12, Math.min(compact ? 22 : opts.largeLabels ? 52 : 30, Math.round(rowH * 0.48)))
   const textH = Math.ceil(fontSz * 1.2)
   const maxLblChars = Math.max(6, Math.floor(labelW / (fontSz * 0.6)))
   const maxValChars = Math.max(5, Math.floor(valW / (fontSz * 0.64)))
@@ -246,17 +251,17 @@ function buildHBarChart(opts, T) {
   const hiInk = ensureInkContrast(T.accent, cardBg, 4.6)
 
   data.forEach((d, idx) => {
-    const val = Math.max(0, Number(d.value) || 0)
+    const val = values[idx]
     const ry = Math.round(nextY + idx * rowH)
     const barY = Math.round(ry + (rowH - barH) / 2)
     const textY = Math.round(ry + (rowH - textH) / 2)
-    const bw = Math.max(8, Math.round((val / maxVal) * trackW))
+    const bw = Math.round(Math.abs(val)/span*trackW)
     const isHi = highlightIndex != null ? idx === highlightIndex : false
     const color = d.color || (isHi ? T.accent : (highlightIndex != null ? mutedBar : T.palette[idx % T.palette.length]))
     nodes.push({ tipe: 'teks', nama: `Row ${d.label}`, x: innerX, y: textY, w: labelW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: fontSz, tebal: isHi ? 700 : 600, warna: T.text, rata: 'kiri', lh: 1.2 })
     nodes.push({ tipe: 'kotak', nama: `Track ${d.label}`, x: trackX, y: barY, w: trackW, h: barH, radius: Math.round(barH / 2), fill: T.rule, opacity: 0.45 })
-    nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: trackX, y: barY, w: bw, h: barH, radius: Math.round(barH / 2), fill: color, opacity: highlightIndex != null && !isHi ? 0.72 : 1 })
-    nodes.push({ tipe: 'teks', nama: `Val ${d.label}`, x: trackX + trackW + gap, y: textY, w: valW, teks: T.label(fmtVal(val, unit), maxValChars), font: T.monoFont, ukuran: fontSz, tebal: 700, warna: isHi ? hiInk : T.text, rata: 'kanan', lh: 1.2 })
+    if (bw) nodes.push({ tipe: 'kotak', nama: `Bar ${d.label}`, x: val<0 ? zeroX-bw : zeroX, y: barY, w: bw, h: barH, radius: Math.round(barH / 2), fill: color, opacity: highlightIndex != null && !isHi ? 0.72 : 1 })
+    nodes.push({ tipe: 'teks', nama: `Val ${d.label}`, x: trackX + trackW + gap, y: textY, w: valW, teks: T.label(fmtVal(val, unit, opts.locale), maxValChars), font: T.monoFont, ukuran: fontSz, tebal: 700, warna: isHi ? hiInk : T.text, rata: 'kanan', lh: 1.2 })
   })
 
   return {
@@ -296,7 +301,8 @@ function buildLineChart(opts, T) {
   const large = opts.largeLabels && !compact
   const yAxisW = compact ? 68 : large ? 166 : 76, xAxisH = compact ? 32 : large ? 60 : 38
   const tickSz = compact ? 13 : large ? 24 : 14
-  const plotX = innerX + yAxisW, plotY = nextY + 8
+  const showValues = large && normalizedSeries.length===1 && normalizedSeries[0].values.length<=8
+  const plotX = innerX + yAxisW, plotY = nextY + (showValues ? 64 : 8)
   const plotW = Math.max(120, innerW - yAxisW - 8)
   const plotH = Math.max(100, (y + h - pad) - plotY - xAxisH)
 
@@ -309,14 +315,15 @@ function buildLineChart(opts, T) {
     const gy = Math.round(plotY + (plotH * g) / 3)
     const rawTick = maxVal - (span * g) / 3
     const tickVal = Math.abs(maxVal) >= 15 ? Math.round(rawTick) : Math.round(rawTick * 10) / 10
-    nodes.push({ tipe: 'teks', x: innerX, y: Math.max(nextY, gy - 9), w: yAxisW - 10, teks: T.label(fmtVal(tickVal, unit), Math.max(6, Math.floor((yAxisW - 10) / (tickSz * 0.56)))), font: T.monoFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: 'kanan', lh: 1.15 })
-    nodes.push({ tipe: 'path', x: plotX, y: gy, w: plotW, h: 2, vb: [plotW, 2], d: `M0 1H${plotW}`, fill: null, garis: { tebal: g === 3 ? 2 : 1, warna: T.rule }, opacity: g === 3 ? 0.9 : 0.6 })
+    nodes.push({ tipe: 'teks', x: innerX, y: Math.max(nextY, gy - 9), w: yAxisW - 10, teks: T.label(fmtVal(tickVal, unit, opts.locale), Math.max(6, Math.floor((yAxisW - 10) / (tickSz * 0.56)))), font: T.monoFont, ukuran: tickSz, tebal: 500, warna: T.muted, rata: 'kanan', lh: 1.15 })
+    nodes.push({ tipe: 'path', dekoratif:true, x: plotX, y: gy, w: plotW, h: 2, vb: [plotW, 2], d: `M0 1H${plotW}`, fill: null, garis: { tebal: g === 3 ? 2 : 1, warna: T.rule }, opacity: g === 3 ? 0.9 : 0.6 })
   }
 
   // Series lines + optional area + point markers
   normalizedSeries.forEach((s, si) => {
     const vals = (s.values || []).map(v => Number(v) || 0)
-    const color = s.color || T.palette[si % T.palette.length]
+    const tone = s.color || T.palette[si % T.palette.length]
+    const color = large ? ensureInkContrast(tone, showCard ? T.surface : T.bg, 3.1) : tone
     const n = vals.length
     const pts = vals.map((v, i) => {
       const px = n === 1 ? plotW / 2 : (i / (n - 1)) * plotW
@@ -328,10 +335,17 @@ function buildLineChart(opts, T) {
       const areaD = `${lineD} L${pts.at(-1)[0]} ${plotH} L${pts[0][0]} ${plotH} Z`
       nodes.push({ tipe: 'path', nama: `${s.name || 'Series'} Area`, x: plotX, y: plotY, w: plotW, h: plotH, vb: [plotW, plotH], d: areaD, fill: color, opacity: 0.12 })
     }
-    nodes.push({ tipe: 'path', nama: `${s.name || 'Series'} Line`, x: plotX, y: plotY, w: plotW, h: plotH, vb: [plotW, plotH], d: lineD, fill: null, garis: { tebal: compact ? 3 : 4, warna: color }, ujung: 'bulat' })
+    nodes.push({ tipe: 'path', nama: `${s.name || 'Series'} Line`, x: plotX, y: plotY, w: plotW, h: plotH, vb: [plotW, plotH], d: lineD, fill: null, garis: { tebal: compact ? 3 : large ? 7 : 4, warna: color }, ujung: 'bulat' })
     pts.forEach(([px, py], i) => {
       const isHi = si === 0 && opts.highlightIndex === i
       const r = large ? (isHi ? 13 : 9) : (isHi ? 7 : 5)
+      if (showValues) {
+        const width = Math.floor(Math.min(248,plotW/n*.67))
+        const left = Math.max(0,Math.min(plotW-width,px-width/2))
+        nodes.push({ tipe:'teks',nama:'Point value '+(i+1),x:Math.round(plotX+left),y:Math.round(plotY+py-58),w:width,
+          teks:fmtVal(vals[i], unit, opts.locale),font:T.monoFont,ukuran:27,tebal:700,warna:T.text,
+          rata:i===0&&n>1?'kiri':i===n-1&&n>1?'kanan':'tengah',lh:1.1 })
+      }
       nodes.push({ tipe: 'elips', nama: `Pt ${i + 1}`, x: Math.round(plotX + px - r), y: Math.round(plotY + py - r), w: r * 2, h: r * 2, fill: color, garis: { tebal: 2, warna: T.bg } })
     })
   })
@@ -401,7 +415,7 @@ function buildDonutChart(opts, T) {
   // Center figure strictly inside donut hole (min 13px for Visual QA readability)
   const holeW = Math.round(size * 0.56)
   const holeX = Math.round(innerX + (size - holeW) / 2)
-  const valStr = centerValue != null ? String(centerValue) : fmtVal(total, unit)
+  const valStr = centerValue != null ? String(centerValue) : fmtVal(total, unit, opts.locale)
   const valSz = Math.max(16, Math.min(Math.round(size * 0.14), Math.floor(holeW / Math.max(3.5, valStr.length * 0.62))))
   const lblSz = Math.max(13, Math.min(14, Math.round(size * 0.06)))
   const valY = Math.round(ringTop + size / 2 - valSz * 0.85)
@@ -428,7 +442,7 @@ function buildDonutChart(opts, T) {
     const txtY = Math.round(ry + (legRowH - Math.ceil(legSz * 1.2)) / 2)
     nodes.push({ tipe: 'kotak', x: legX, y: txtY + 2, w: 12, h: 12, radius: 3, fill: color })
     nodes.push({ tipe: 'teks', x: legX + 20, y: txtY, w: lblColW, teks: T.label(d.label, maxLblChars), font: T.bodyFont, ukuran: legSz, tebal: 600, warna: T.text, lh: 1.2 })
-    const rightTxt = unit === '%' ? `${pct}%` : `${fmtVal(val, unit)} (${pct}%)`
+    const rightTxt = unit === '%' ? `${pct}%` : `${fmtVal(val, unit, opts.locale)} (${pct}%)`
     nodes.push({ tipe: 'teks', x: legX + 20 + lblColW + 8, y: txtY, w: valColW, teks: T.label(rightTxt, Math.max(4, Math.floor(valColW / (legSz * 0.62)))), font: T.monoFont, ukuran: legSz, tebal: 700, warna: T.muted, rata: 'kanan', lh: 1.2 })
   })
 
@@ -443,43 +457,60 @@ function buildTable(opts, T) {
   const { x = 120, y = 200, w = 1040, columns = [], rows = [], title, subtitle } = opts
   if (!Array.isArray(columns) || !columns.length) throw new Error('table requires non-empty "columns": ["Col 1", ...]')
   const safeRows = Array.isArray(rows) ? rows : []
-  const padX = 20, padY = 16, colCount = columns.length
-  const colW = Math.floor((w - padX * 2) / colCount)
+  const deck = Boolean(opts.largeLabels && opts.h && w >= 820)
+  const padX = deck ? 28 : 20, colCount = columns.length
+  const colGap = deck ? 22 : 0
+  const available = w - padX*2 - colGap*(colCount-1)
+  const entries=safeRows.map(row => Array.isArray(row) ? row : columns.map(c=>row?.[c]??''))
+  const numeric=columns.map((_,i)=>entries.length>0 && entries.every(row=>
+    /^(?:[+−-]?\s*(?:Rp|IDR|\$)?\s*\d[\d., ]*(?:%|jt|juta|rb|ribu|miliar|kg|unit)?|[—–-])$/i.test(String(row[i]??'').trim())))
+  // More room for long descriptions, while keeping aligned digits and totals.
+  const weights=columns.map((label,i)=>Math.max(9,Math.min(28,
+    Math.max(String(label).length*.82,...entries.map(row=>String(row[i]??'').length)) + (i ? 0 : 2))))
+  const sum=weights.reduce((a,b)=>a+b,0)
+  const widths=weights.map(v=>Math.floor(available*(deck ? .30/colCount+.70*v/sum : 1/colCount)))
+  const rowSpace=(opts.h-(title?60:0)-(subtitle?45:0))/(entries.length+1)
+  const padY=deck ? Math.max(8,Math.min(44,Math.floor((rowSpace-48)/2))) : 16
+  const textSize=deck ? Math.max(20,Math.min(32,Math.floor(rowSpace*.34))) : 18
+  const alignment=ci=>deck ? (numeric[ci]?'kanan':'kiri') : (ci===0?'kiri':'kanan')
 
   const tableChildren = []
   if (title) tableChildren.push({ tipe: 'teks', nama: 'Table Title', teks: String(title), font: T.displayFont, ukuran: 28, tebal: 700, warna: T.text, lh: 1.15 })
   if (subtitle) tableChildren.push({ tipe: 'teks', nama: 'Table Subtitle', teks: String(subtitle), font: T.bodyFont, ukuran: 18, tebal: 400, warna: T.muted, lh: 1.3 })
 
-  const headerBg = T.accent
-  const headerInk = contrastHex(headerBg)
+  const headerBg = deck ? T.text : T.accent
+  const headerInk = ensureInkContrast(contrastHex(headerBg),headerBg,4.6)
+  const totalInk = ensureInkContrast(contrastHex(T.accent),T.accent,4.6)
   tableChildren.push({
-    tipe: 'grup', nama: 'Header Row', lebar: 'isi', tinggi: 'peluk', fill: headerBg, radius: 8,
-    tata: { arah: 'baris', jarak: 0, padding: [padY, padX, padY, padX], rata: 'tengah' },
+    tipe: 'grup', nama: 'Header Row', lebar: 'isi', tinggi: 'peluk', fill: headerBg, radius: deck ? 0 : 8,
+    tata: { arah: 'baris', jarak: colGap, padding: [padY, padX, padY, padX], rata: 'tengah' },
     anak: columns.map((c, ci) => ({
-      tipe: 'teks', nama: `H${ci + 1}`, w: colW, teks: String(c),
-      font: T.monoFont, ukuran: 16, tebal: 700, kapital: true, spasi: 1, warna: headerInk,
-      rata: ci === 0 ? 'kiri' : 'kanan', lh: 1.2
+      tipe: 'teks', nama: `H${ci + 1}`, w: widths[ci], teks: String(c),
+      font: T.monoFont, ukuran: deck ? 21 : 16, tebal: 700, kapital: true, spasi: 1, warna: headerInk,
+      rata: alignment(ci), lh: 1.2
     }))
   })
 
   safeRows.forEach((row, ri) => {
-    const cells = Array.isArray(row) ? row : columns.map(c => row?.[c] ?? '')
+    const cells = entries[ri]
+    const total = deck && /^(?:grand total|total|jumlah|subtotal)\b/i.test(String(cells[0]).trim())
     tableChildren.push({
       tipe: 'grup', nama: `Row ${ri + 1}`, lebar: 'isi', tinggi: 'peluk',
-      fill: ri % 2 === 1 ? T.surface : null, radius: 6,
-      garis: { tebal: 1, warna: T.rule },
-      tata: { arah: 'baris', jarak: 0, padding: [padY, padX, padY, padX], rata: 'tengah' },
+      fill: total ? T.accent : ri % 2 === 1 ? T.surface : null, radius: deck ? 0 : 6,
+      ...(deck ? {} : {garis: { tebal: 1, warna: T.rule }}),
+      tata: { arah: 'baris', jarak: colGap, padding: [padY, padX, padY, padX], rata: 'tengah' },
       anak: columns.map((_, ci) => ({
-        tipe: 'teks', nama: `R${ri + 1}C${ci + 1}`, w: colW, teks: String(cells[ci] ?? ''),
-        font: ci === 0 ? T.bodyFont : T.monoFont, ukuran: 18, tebal: ci === 0 ? 600 : 500,
-        warna: T.text, rata: ci === 0 ? 'kiri' : 'kanan', lh: 1.25
+        tipe: 'teks', nama: `R${ri + 1}C${ci + 1}`, w: widths[ci], teks: String(cells[ci] ?? ''),
+        font: deck ? (numeric[ci] ? T.monoFont : T.bodyFont) : (ci === 0 ? T.bodyFont : T.monoFont),
+        ukuran: textSize, tebal: total ? 700 : ci === 0 ? 600 : 500,
+        warna: total ? totalInk : T.text, rata: alignment(ci), lh: 1.25
       }))
     })
   })
 
   return {
     tipe: 'grup', nama: title || 'Data Table', x, y, w, tinggi: 'peluk', fill: null,
-    tata: { arah: 'kolom', jarak: 8, padding: 0, rata: 'regang' },
+    tata: { arah: 'kolom', jarak: deck ? 2 : 8, padding: 0, rata: 'regang' },
     anak: tableChildren
   }
 }

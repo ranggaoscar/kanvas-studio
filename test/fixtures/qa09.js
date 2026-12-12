@@ -79,6 +79,43 @@ async function run(){
   changed.click()
   const menu=await find('.kv-qmenu')
   verify(menu.textContent.includes('3 dari 1') && menu.textContent.includes('QA visual'),'Visual and brief QA must be separate')
+  changed.click()
+  await wait()
+  const sample=window.coverSeed
+  const cover=sample.artboards[0]
+  cover.elemen.find(e=>e.tipe==='gambar').src=pic.toDataURL()
+  cover.elemen.find(e=>e.id==='s1_t').teks='Ruang Baru'
+  engine.S.doc=sample
+  engine.S.ab=cover.id
+  changed.click()
+  const launcher=await find('.kv-cover-open')
+  launcher.click()
+  const options=await find('.kv-photo-options')
+  const choice=[...options.querySelectorAll('.kv-study-grid button')].find(el=>el.getAttribute('aria-pressed')==='false'&&!el.disabled)
+  verify(choice,'No alternative cover available')
+  const original=sample.meta.coverReview.layout
+  choice.click()
+  await wait()
+  options.querySelector('.kv-mact .kv-ghost').click()
+  await wait()
+  verify(engine.S.doc.meta.coverReview.layout!==original,'Cover did not switch')
+  verify(engine.S.doc.artboards.length===2 && engine.S.doc.artboards[0].elemen.some(e=>e.teks==='Ruang Baru'),'Copy lost on switch')
+  verify(JSON.parse(engine.S.undo.at(-1)).meta.coverReview.layout===original,'Undo did not record cover')
+  const art=engine.S.doc.artboards[0].elemen.find(e=>e.tipe==='gambar')
+  engine.S.sel=[art.id]
+  const menuButton=await find('.kv-qa')
+  menuButton.click()
+  await wait()
+  menuButton.click()
+  const zoom=await find('.kv-photo-crop input[aria-label="Zoom"]')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(zoom,'155')
+  zoom.dispatchEvent(new Event('input',{bubbles:true}))
+  await wait()
+  verify(art.photo.zoom===1.55,'Photo zoom control did not update the selected layer')
+  const reset=await find('.kv-photo-crop button')
+  reset.click()
+  await wait()
+  verify(art.photo.zoom===1 && art.photo.x===.5,'Crop reset failed')
   output.textContent='PASS'
 }
 run().catch(err=>{output.textContent=String(err)})

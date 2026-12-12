@@ -3,6 +3,13 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.12.0]
+
+- Compare three editable photo covers, switch composition without regenerating an image, and adjust focus and zoom. Reuse the same asset for a detail on the closing slide.
+- Compose proposals, summaries and process slides around their content. Preserve structured bullet details, decision headings and monetary units in the visible slide.
+- Align PowerPoint font size, tracking, spacing and image crops with the editor. Embed a repeated raster once and preserve its original bytes.
+- Keep chart signs, make zero values truthful, and format rupiah totals. Check brief changes against explicit edit instructions and flag unreadable generated content.
+
 ## [0.11.0]
 
 - Review the requested page count, title and numeric details alongside the visual QA score. The editor flags changes as you work.

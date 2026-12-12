@@ -93,6 +93,12 @@ Use **3 konsep** to compare any page side by side. Scores apply to a full propos
 
 The document stores the style profile, measurements and critique under `meta.reference`. It also keeps the page count and selected text and numeric details in `meta.brief`. Open **Cek brief** to review discrepancies as you edit. **QA visual** scores layout and contrast separately. Check all claims against the source before sharing. Use **Agen AI** to place an original photo or edit existing work.
 
+### Editable photographic presentations
+
+For a photo-led deck, give `kanvas_presentation` a cover slide with an existing workspace PNG or JPEG in `imageSrc`. Studio reads its dimensions locally. The editor's **Sampul** control can switch among split, folio and panoramic layouts with undo. Each treatment uses the current text, colors and source asset. Select the photo to adjust zoom or focus. Locked or incompatible layers disable replacement.
+
+When composing directly with `buildPresentationDoc`, supply `imageAspect` as width divided by height. Optional `imageFocus` uses normalized `x` and `y` coordinates between 0 and 1. Reuse the same source on a closing slide with `detailCrop: true` to echo a different detail. Photo crops remain editable in PowerPoint. This local workflow uses your own assets and makes no image-provider request.
+
 ### Kampanye
 
 Choose **Kampanye** on the home screen for a free, local campaign template. Supply a short title, a key message, optional details and a closing line that starts with **CTA:**. Attach one optional PNG/JPEG product photo (up to 8 MiB). Example:

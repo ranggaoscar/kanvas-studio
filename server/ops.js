@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { sinkronKomponen, catatTimpaan, lepasInstance } from './komponen.js'
 import { bidangDariTitik } from './pena.js'
 import { backfillIds, heal } from './heal.js'
+import { reviseBrief } from './brief-revision.js'
+import { hasBrokenCopy } from './brief-check.js'
 import { isTokenRef, applyTokenUpdates } from './tokens.js'
 
 const TIPE = ['teks', 'kotak', 'elips', 'gambar', 'path', 'grup', 'chart']
@@ -158,6 +160,7 @@ function cekElemen(el) {
   return el
 }
 function terapkanSet(obj, set) {
+  if (obj.tipe==='gambar' && set && Object.hasOwn(set,'src') && set.src!==obj.src && !Object.hasOwn(set,'photo')) delete obj.photo
   for (const [k, v] of Object.entries(set || {})) {
     if (k === 'id') continue
     if (v === null) delete obj[k]; else obj[k] = v
@@ -177,7 +180,7 @@ export function desainBaru({ judul = 'Design', ukuran, w, h, nama, bg = '#FFFFFF
   return { versi: 1, judul, artboards: [{ id: 'a1', nama: nama || 'Artboard 1', x: 0, y: 0, w: W, h: H, bg, elemen: [] }] }
 }
 
-export function terapkanOps(asli, ops, { auto_heal = false } = {}) {
+export function terapkanOps(asli, ops, { auto_heal = false, editInstruction = '' } = {}) {
   if (!Array.isArray(ops) || !ops.length) salah('ops must be an array with at least 1 operation')
   const doc = JSON.parse(JSON.stringify(asli)), healed = auto_heal ? backfillIds(doc) : []
   normalisasi(doc)
@@ -310,5 +313,11 @@ export function terapkanOps(asli, ops, { auto_heal = false } = {}) {
   }
   sinkronKomponen(doc)
   for (const ab of doc.artboards) ab.elemen = urutPohon(ab.elemen)
+  for (const ab of doc.artboards) for (const el of ab.elemen) {
+    if (el.tipe==='teks' && hasBrokenCopy(el.teks) && awal.get(el.id)!==JSON.stringify(el)) {
+      throw new Error('Invalid generated text on '+el.id+'. Supply plain text instead of an object.')
+    }
+  }
+  reviseBrief(asli,doc,editInstruction)
   return { doc, hasil, ...(auto_heal ? { healed } : {}) }
 }

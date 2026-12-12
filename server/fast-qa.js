@@ -3,6 +3,7 @@
 // visual balance & focal hierarchy, 60-30-10 color discipline, and spacing rhythm.
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { tasteSaran } from './taste.js'
+import { hasBrokenCopy } from './brief-check.js'
 import { resolveDocTokens } from './tokens.js'
 
 const TIPE = new Set(['teks', 'kotak', 'elips', 'gambar', 'path', 'grup', 'chart'])
@@ -121,6 +122,7 @@ export function fastQa(docInput) {
       if (e.tipe === 'teks') {
         const tag = `${label} ${e.id || '(no id)'}`, L = layoutTeksServer(e), lh = Number(e.lh ?? 1.2)
         const uk = Number(e.ukuran) || 32, rawText = String(e.teks || '').trim()
+        if (hasBrokenCopy(rawText)) masalah.push(`${tag}: invalid generated text [object Object].`)
         ukuranTeks.push(uk)
         if (L.lines.length >= 2 && lh < 0.85) masalah.push(`${tag}: line-height ${lh} causes vertical line collisions.`)
         else if (L.lines.length >= 2 && (lh < 0.92 || lh > 2.1)) saran.push(`${tag}: unusual line-height ${lh}.`)

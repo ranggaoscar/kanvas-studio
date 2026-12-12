@@ -17,6 +17,8 @@ import { DIRECTIONS, buildArtDirection, listDirectionsSummary } from './design-i
 import { listBrands, getBrand, saveBrand, setDefaultBrand, deleteBrand, importBrandAsset, applyBrandToDoc } from './brand.js'
 import { smartResizeArtboard } from './resize.js'
 import { dataSlides } from './instant.js'
+import { inspectProduct, PRODUCT_LIMIT } from './product.js'
+import { realpathSync } from 'node:fs'
 import { buildCampaignDoc } from './campaign.js'
 import { buildDataVizElement, inferArtboardAccent } from './dataviz.js'
 import { buildPresentationDoc, deckChartOptions } from './presentation.js'
@@ -24,6 +26,27 @@ import { exportDocToPptx } from './pptx.js'
 import { exportArtboardToCode } from './codegen.js'
 import { listAssets, getAsset, importAsset, saveSvgAsset, deleteAsset } from './assets.js'
 import { listCommunity, loadCommunityTemplates, loadCommunityDirections, saveCommunityTemplate, saveCommunityDirection, saveCommunityWorkflow, getCommunityWorkflow, deleteCommunityItem } from './community.js'
+
+// Local agents can use existing artwork without an external image request.
+// Probe only ordinary photo files inside this workspace, once per source.
+function photoDimensions(slides) {
+  if (!Array.isArray(slides)) return slides
+  const seen = new Map()
+  return slides.map(slide=>{
+    const src=slide?.imageSrc
+    if (slide?.imageFrame || typeof src!=='string' || !/\.(png|jpe?g)$/i.test(src) || src.length>512) return slide
+    if (!seen.has(src)) {
+      seen.set(src,null)
+      try {
+        const file=realpathSync(jalur(src)), root=realpathSync(RUANG)
+        if(!file.startsWith(root+sep)) return slide
+        const stat=statSync(file)
+        if(stat.isFile() && stat.size<=PRODUCT_LIMIT)seen.set(src,inspectProduct(readFileSync(file),src).aspect)
+      } catch { /* Leave unavailable files to the existing missing-image QA. */ }
+    }
+    return seen.get(src) ? {...slide,imageAspect:seen.get(src)} : slide
+  })
+}
 
 const AKAR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const VERSI = JSON.parse(readFileSync(join(AKAR, 'package.json'), 'utf8')).version
@@ -290,7 +313,10 @@ const ALAT = [
   { name: 'kanvas_edit', description: 'Atomic edit; see guide ops.',
     inputSchema: { type: 'object', required: ['ops'], properties: { file: { type: 'string' }, ops: { type: 'array', items: { type: 'object' } }, auto_heal: { type: 'boolean' } } },
     run: async a => {
-      const f = fileDari(a), { doc, hasil, healed } = terapkanOps(bacaDesain(f), a.ops, { auto_heal: a.auto_heal === true })
+      const f = fileDari(a), { doc, hasil, healed } = terapkanOps(bacaDesain(f), a.ops, {
+        auto_heal: a.auto_heal === true,
+        editInstruction: typeof a.editInstruction === 'string' ? a.editInstruction : ''
+      })
       tulisDesain(f, doc); tandaiAgen('kanvas_edit', f); await bukaStudio(false, f)
       const content = [teks(`OK ${f}\n- ${hasil.join('\n- ')}\n\nArtboards:\n${ringkas(doc)}${healed ? '\nAuto-heal: ' + healed.length + ' repair(s).' : ''}\nTip: kanvas_view to check the result.`)]
       return healed ? { content, structuredContent: { healed } } : content
@@ -387,7 +413,7 @@ const ALAT = [
     run: async a => {
       const brand = a.brand === 'none' ? null : getBrand(a.brand || undefined)
       if (a.brand && a.brand !== 'none' && !brand) throw new Error(`Brand "${a.brand}" not found.`)
-      const slides = a.slides ?? (a.data ? dataSlides(a.data, a) : undefined)
+      const slides = photoDimensions(a.slides ?? (a.data ? dataSlides(a.data, a) : undefined))
       const { doc, direction, slideCount } = buildPresentationDoc({ ...a, slides, brand })
       const file = namaFile(a.judul)
       tulisDesain(file, doc); tandaiAgen('kanvas_presentation', file); const url = await bukaStudio(false, file)

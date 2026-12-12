@@ -7,6 +7,7 @@ import plugin, { engine } from '../desktop/plugin.js'
 import { host, createDocumentAction, createLocalChat } from './host.js'
 import { periksa } from './lint.js'
 import { pptxEntries } from '../server/pptx-core.js'
+import { photoRect } from '../server/photo-frame.js'
 import { campaignCaption, reviseCampaign } from '../server/campaign-kit.js'
 import { expandChartsInDoc } from '../server/dataviz.js'
 
@@ -344,6 +345,8 @@ async function renderPrint(p) {
           img.style.width = '100%'
           img.style.height = '100%'
           img.style.objectFit = el.fit === 'contain' ? 'contain' : 'cover'
+          const rect=el.fit==='contain'?null:photoRect(el.photo,w,hh)
+          if(rect)Object.assign(img.style,{position:'absolute',left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'})
           img.style.display = 'block'
           box.appendChild(img)
           imgsToDecode.push(img)

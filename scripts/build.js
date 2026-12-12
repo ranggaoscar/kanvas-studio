@@ -21,6 +21,8 @@ function sisipModul(akar, tanda, sumber) {
 }
 sisipKomponen(akar)
 sisipModul(akar, 'brief-check', 'server/brief-check.js')
+sisipModul(akar, 'chart-label', 'server/chart-label.js')
+sisipModul(akar, 'photo-frame', 'server/photo-frame.js')
 // Hash hasil bundel sebelum menyisipkan ID agar build yang sama tidak memicu muat ulang.
 const marker = '__KANVAS_BUILD_HASH__'
 const { outputFiles } = await build({

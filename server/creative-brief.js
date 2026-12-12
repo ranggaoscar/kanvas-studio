@@ -60,6 +60,7 @@ export function creativeBrief(prompt,format) {
   const [,domain,motif,priority]=profiles.find(([re])=>re.test(text)) ||
     [null,'editorial','fold','Choose one focal idea specific to the subject.']
   const source=text.split(/(?:materi|isi|copy|data)\s*:\s*/i).at(-1)
+    .replace(/\b(?:kuis|quiz)\s+\d+\s+(?:soal|pertanyaan)\b/gi,' ')
     .replace(/\b\d+\s*(?:slides?|halaman)\b/gi,' ')
     .replace(/\b(?:slides?|halaman)\s*(?:ke[- ]?)?\d{1,2}\b(?![.,]\d|%)/gi,' ')
     .replace(/\b(?:16\s*:\s*9|9\s*:\s*16|4\s*:\s*5|4\s*:\s*3|3\s*:\s*4|1\s*:\s*1)\b/gi,
@@ -72,7 +73,7 @@ export function creativeBrief(prompt,format) {
         (match,split,n)=>Number(n)===next ? (next++,split) : match)
     })
     .replace(/^\s*\d{1,2}[.)]\s+(?=\p{L})/gmu,'')
-  const facts=[...new Set(source.match(/(?:Rp\s*)?\d+(?:[.,:]\d+)*(?:\s*(?:juta|ribu|miliar|unit|km|%))?/gi)||[])].slice(0,32)
+  const facts=[...new Set(source.match(/(?:Rp\s*)?\d+(?:[.,:]\d+)*(?:\s*(?:(?:juta|jt|rb|ribu|miliar|unit|km)\b|%))?/gi)||[])].slice(0,32)
   const {roles,visual,palette}=industryDirection(domain,format.pages)
   return {domain,motif,priority,title,audience,objective,facts,visual,palette,
     sequence:format.deck ? roles : ['hook + details + action']}

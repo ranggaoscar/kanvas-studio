@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { cariBrowser, envMinimal } from '../server/render.js'
+import {buildPresentationDoc} from '../server/presentation.js'
 
 test('Photo contrast, real line overlaps, concept paging and copying the entire selected proposal', { skip: !cariBrowser(), timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kanvas-qa09-'))
@@ -18,7 +19,11 @@ test('Photo contrast, real line overlaps, concept paging and copying the entire 
       define: { 'process.env.NODE_ENV': '"production"' }
     })
     const html = join(dir, 'editor.html')
-    writeFileSync(html, '<!doctype html><meta charset="utf-8"><style>html,body,#app{margin:0;width:1280px;height:800px}</style><div id="app"></div><pre id="result">pending</pre><script src="editor.js"></script>')
+    const {doc}=buildPresentationDoc({judul:'Ruang Reka',slides:[
+      {type:'cover',heading:'Ruang Reka',body:'Satu ruang, tiga arah.',imageAspect:1.5,imageSrc:'gambar/contoh.png'},
+      {type:'closing',heading:'Jadwalkan pertemuan'}
+    ]})
+    writeFileSync(html, '<!doctype html><meta charset="utf-8"><style>html,body,#app{margin:0;width:1280px;height:800px}</style><div id="app"></div><pre id="result">pending</pre><script>window.coverSeed='+JSON.stringify(doc)+'</script><script src="editor.js"></script>')
     const out = execFileSync(cariBrowser(), [
       '--headless=new', '--disable-gpu', '--no-first-run', '--window-size=1280,800', '--virtual-time-budget=12000',
       '--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND', '--user-data-dir=' + join(dir, 'profile'),

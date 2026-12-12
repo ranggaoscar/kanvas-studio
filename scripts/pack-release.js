@@ -32,17 +32,29 @@ for (const path of files) assert.ok(allowed.some(rule => rule.test(path)), 'Unex
 for (const path of ['app/index.html', 'app/render.html', 'app/dist/kanvas.js', 'app/dist/ikon.json',
   'app/dist/logo.svg', 'app/dist/template.json', 'desktop/plugin.js', 'plugin.json', 'mcp.json',
   'skills/kanvas-studio/SKILL.md', 'server/reference.js', 'server/product.js', 'server/revision.js',
-  'server/brief-check.js', 'server/deck-art.js']) {
+  'server/brief-check.js', 'server/deck-art.js', 'server/deck-layout.js', 'server/chart-label.js', 'server/brief-revision.js',
+  'server/photo-composition.js', 'server/photo-frame.js']) {
   assert.ok(files.has(path), 'Missing npm file: ' + path)
 }
 const SMOKE = `
   import assert from 'node:assert/strict'
   import { buildCampaignKit } from 'kanvas-studio/server/campaign-kit.js'
+  import { buildPresentationDoc, coverVariant } from 'kanvas-studio/server/presentation.js'
   import { exportDocToPptx } from 'kanvas-studio/server/pptx.js'
   import { readZip } from 'kanvas-studio/server/zip.js'
   const doc = buildCampaignKit({ prompt: 'Kanvas\\nKelas desain\\nCTA: Daftar' })
   assert.equal(doc.artboards.length, 10)
   const zip = readZip(exportDocToPptx(doc))
+  const deck = buildPresentationDoc({ judul: 'Audit', slides: [
+    { type:'cover', heading:'Audit', imageSrc:'gambar/sample.png', imageAspect:1.5 },
+    { type:'narrative', heading:'Jadwal', bullets:[{title:'Lokasi',detail:'Bandung'}] },
+    { type:'quote', heading:'Prioritas cabang', quote:'Simpang Lima' }
+  ] }).doc
+  assert.equal(deck.meta.coverReview.candidates.length, 3)
+  assert.ok(coverVariant(deck.artboards[0],deck.meta.coverReview,'panorama'))
+  const copy = deck.artboards.flatMap(ab => ab.elemen.map(e=>e.teks)).join(' ')
+  for(const value of ['Bandung','Prioritas cabang','Simpang Lima'])assert.ok(copy.includes(value))
+  assert.ok(!copy.includes('[object Object]'))
   assert.equal([...zip.keys()].filter(p => /^ppt\\/slides\\/slide\\d+\\.xml$/.test(p)).length, 3)
 `
 const consumer = mkdtempSync(join(tmpdir(), 'kanvas-consumer-'))
