@@ -31,7 +31,8 @@ const files = new Set(pkg.files.map(f => f.path))
 for (const path of files) assert.ok(allowed.some(rule => rule.test(path)), 'Unexpected npm file: ' + path)
 for (const path of ['app/index.html', 'app/render.html', 'app/dist/kanvas.js', 'app/dist/ikon.json',
   'app/dist/logo.svg', 'app/dist/template.json', 'desktop/plugin.js', 'plugin.json', 'mcp.json',
-  'skills/kanvas-studio/SKILL.md', 'server/reference.js', 'server/product.js', 'server/revision.js']) {
+  'skills/kanvas-studio/SKILL.md', 'server/reference.js', 'server/product.js', 'server/revision.js',
+  'server/brief-check.js', 'server/deck-art.js']) {
   assert.ok(files.has(path), 'Missing npm file: ' + path)
 }
 const SMOKE = `

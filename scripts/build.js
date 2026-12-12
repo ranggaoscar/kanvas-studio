@@ -20,6 +20,7 @@ function sisipModul(akar, tanda, sumber) {
   if (baru !== plugin) writeFileSync(p, baru)
 }
 sisipKomponen(akar)
+sisipModul(akar, 'brief-check', 'server/brief-check.js')
 // Hash hasil bundel sebelum menyisipkan ID agar build yang sama tidak memicu muat ulang.
 const marker = '__KANVAS_BUILD_HASH__'
 const { outputFiles } = await build({

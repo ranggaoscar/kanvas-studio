@@ -10,6 +10,7 @@ import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
 import { TOKEN_PRESETS, mergeTokens } from './tokens.js'
 import { printMark, printTheme, soundWaves } from './illustration.js'
 import { ART_PALETTES, subjectArt, artPlate } from './art-series.js'
+import { deckSubject, deckPlate } from './deck-art.js'
 
 export { analyzeTabularData }
 
@@ -1013,7 +1014,7 @@ export function deckChartOptions(opts, theme) {
   const palette = tonalSeries({ accent: theme.accent, ink: theme.text, bg: theme.bg })
   const paint = (point, i) => ({ ...point, color: opts.highlightIndex != null && !opts.series?.length
     ? (i === opts.highlightIndex ? palette[0] : palette.at(-1)) : palette[i % palette.length] })
-  return { ...opts, theme: { ...opts.theme, ...theme, palette },
+  return { ...opts, ...(opts.satuan && !opts.unit ? {unit:String(opts.satuan)} : {}), theme: { ...opts.theme, ...theme, palette },
     ...(Array.isArray(opts.data) ? { data: opts.data.map(paint) } : {}),
     ...(Array.isArray(opts.series) ? { series: opts.series.map(paint) } : {}) }
 }
@@ -1098,19 +1099,23 @@ export function buildPresentationDoc({
 
   const total = slides.length
   const artboards = []
+  const subject = deckSubject([judul,subtitle,slides[0]?.heading,slides[0]?.body,slides[0]?.eyebrow].join(' '))
+  const coverSeed = printTheme(String(judul)).seed
 
   slides.forEach((sl, idx) => {
     const pfx = `s${idx + 1}`
     const visual = chooseVisualType(sl)
     const type = chartTypes.has(visual) ? 'chart' : visual
     const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (type === 'showcase' && Boolean(sl.imageSrc)) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
-    const basePalette = brand?.colors && !tema ? ad.palette : pagePalette(effectiveTheme, dark)
+    const plate = type === 'cover' && !sl.imageSrc && !sl.reserveCover && sl.illustration !== false &&
+      !sl.coverSeries && (sl.illustration ? deckSubject(String(sl.illustration)) : subject)
+    const basePalette = brand?.colors && !tema ? ad.palette : pagePalette(effectiveTheme, dark && plate !== 'print')
     const palette = customAccent ? { ...basePalette, accent: customAccent } : basePalette
     const accent = palette.accent, rule = palette.rule || palette.muted
     const inkAccent = ensureTextContrast(ensureTextContrast(accent, palette.surface || palette.bg, 4.7), palette.bg, 4.7)
     const vizTheme = { ...palette, accentInk: inkAccent, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
     const branded = brand?.colors && !tema
-    const cinematic = dark && (!branded || contrastInk(palette.bg) === '#FFFFFF')
+    const cinematic = dark && !plate && (!branded || contrastInk(palette.bg) === '#FFFFFF')
     const bg = cinematic ? { warna: [branded ? tint(palette.bg, '#000000', .5) : DECK_SHADOWS[themeId], palette.bg], sudut: 128 } : palette.bg
     const cardInk = ensureTextContrast(palette.text, '#FFFFFF')
     const cardAccent = ensureTextContrast(accent, '#FFFFFF')
@@ -1145,7 +1150,7 @@ export function buildPresentationDoc({
       const edge = Math.round(W * .48)
       const bars = !photo && Array.isArray(sl.coverSeries) && sl.coverSeries.length >= 2 && sl.coverSeries.length <= 8 &&
         sl.coverSeries.every(v => Number.isFinite(v) && v >= 0) && Math.max(...sl.coverSeries) > 0 ? sl.coverSeries : null
-      const copyW = mockupFrame ? Math.round(cw * .43) : (photo ? edge - mx - 54 : Math.round(cw * (bars || sl.illustration ? .54 : .73)))
+      const copyW = mockupFrame ? Math.round(cw * .43) : (photo ? edge - mx - 54 : Math.round(cw * (bars || sl.illustration || plate ? .54 : .73)))
       if (mockupFrame) {
         const slotX = mx + copyW + 56, slotW = W - mx - slotX
         const aspect = Number(sl.imageAspect) || (sl.imageWidth && sl.imageHeight ? Number(sl.imageWidth) / Number(sl.imageHeight) : (mockupFrame === 'device' ? 0.5 : 1.6))
@@ -1171,6 +1176,35 @@ export function buildPresentationDoc({
           els.push({ id: `${pfx}_rule`, tipe: 'kotak', x: mx, y: H - my - 72, w: copyW, h: 1, fill: rule, radius: 0 })
           els.push({ id: `${pfx}_meta`, tipe: 'teks', x: mx, y: H - my - 48, w: copyW, teks: meta, font: fonts.mono, ukuran: 20, tebal: 600, warna: palette.muted, lh: 1.2 })
         }
+      } else if (plate) {
+        const mirrored = plate === 'record'
+        const titleX = mirrored ? W - mx - copyW : mx
+        const artX = mirrored ? mx : W - mx - (cw-copyW-40)
+        const artW = cw-copyW-40
+        const top = my + (logoSrc ? 115 : 0)
+        const meta = [sl.author || author, sl.date || date].filter(Boolean).join('  ·  ')
+        if (logoSrc) els.push({ id: `${pfx}_logo`, tipe:'gambar', x:titleX,y:my,w:88,h:88,src:logoSrc,fit:'contain' })
+        if (plate === 'print') {
+          for (const y of [my-14,H-my+12]) els.push({tipe:'kotak',nama:'Garis cetak',x:mx,y,w:cw,h:4,fill:palette.text,dekoratif:true})
+        } else if (mirrored) {
+          els.push({tipe:'kotak',nama:'Sampul rekaman',x:0,y:0,w:titleX-46,h:H,fill:inkAccent,dekoratif:true})
+        } else if (plate === 'water') {
+          els.push({tipe:'path',nama:'Bukit',x:0,y:Math.round(H*.76),w:W,h:Math.floor(H*.24),vb:[1000,180],
+            d:'M0 98Q155 0 366 91T742 69Q871 6 1000 39V180H0Z',fill:inkAccent,opacity:.22,dekoratif:true})
+        }
+        const bleed = mirrored ? Math.round(mx*.33) : 0
+        deckPlate(els,{x:artX-bleed*1.5,y:my,w:artW+bleed*2,h:H-2*my},plate,
+          plate==='print' ? {...vizTheme,accentInk:accent} : vizTheme,coverSeed)
+        const heading = String(sl.heading || judul)
+        const titleY = Math.max(top+(sl.eyebrow ? 62 : 14),Math.round(H*(plate==='water' ? .2 : mirrored ? .32 : .24)))
+        const bodyY = Math.round(H*(plate==='print' ? .71 : mirrored ? .65 : plate==='reuse' && heading.length<13 ? .50 : .6))
+        if (sl.eyebrow) els.push({id:`${pfx}_ey`,tipe:'teks',x:titleX,y:top+12,w:copyW,teks:String(sl.eyebrow),font:fonts.mono,
+          ukuran:24,tebal:700,kapital:true,spasi:2.5,warna:inkAccent,lh:1.2})
+        els.push({id:`${pfx}_t`,tipe:'teks',x:titleX,y:titleY,w:copyW,teks:heading,font:fonts.display,
+          ukuran:Math.round(H*(plate==='print' ? .19 : .131)),tebal:800,warna:palette.text,lh:1,spasi:-3})
+        if (sl.body || subtitle) els.push({id:`${pfx}_sub`,tipe:'teks',x:titleX,y:bodyY,w:copyW,teks:String(sl.body || subtitle),
+          font:fonts.body,ukuran:40,tebal:500,warna:palette.text,lh:1.28})
+        if (meta) els.push({id:`${pfx}_meta`,tipe:'teks',x:titleX,y:H-my-64,w:copyW,teks:meta,font:fonts.mono,ukuran:22,warna:inkAccent,lh:1.2})
       } else {
         if (photo) {
           els.push({ id: `${pfx}_img`, tipe: 'gambar', nama: 'Full-bleed cover photo', x: edge, y: 0, w: W - edge, h: H, src: photo, fit: 'cover', radius: 0, dekoratif: true })
@@ -1562,6 +1596,8 @@ export function buildPresentationDoc({
         els.push({ tipe: 'kotak', nama: 'Editorial photo frame', x: rightX, y, w: rightW, h, ...editorialCard(accent, palette.bg, radius, true), dekoratif: true },
           { id: `${pfx}_img`, tipe: 'gambar', x: rightX + pad, y: y + pad, w: rightW - pad * 2, h: h - pad * 2, src: sl.imageSrc, fit: 'cover', radius: Math.max(0, radius - pad) },
           { tipe: 'kotak', nama: 'Photo edge accent', x: rightX + pad, y: y + 5, w: 104, h: 3, fill: accent, dekoratif: true })
+      } else if (!sl.callout && !sl.quote) {
+        deckPlate(els,{x:rightX,y:bodyTop+16,w:rightW,h:bodyH-36},deckSubject(sl.heading) || subject,vizTheme,coverSeed+idx)
       } else {
         els.push({
           id: `${pfx}_r`, tipe: 'grup', nama: 'Highlight Card', x: rightX, y: bodyTop + 16, w: rightW, h: Math.min(460, bodyH - 36),
@@ -1569,7 +1605,7 @@ export function buildPresentationDoc({
           tata: { arah: 'kolom', jarak: 16, padding: 36, rata: 'regang', sebar: 'tengah' },
           anak: [
             { tipe: 'teks', teks: String(sl.calloutTitle || sl.eyebrow || 'HIGHLIGHT'), font: fonts.mono, ukuran: 18, tebal: 700, kapital: true, spasi: 2, warna: accent, lh: 1.2 },
-            { tipe: 'teks', teks: String(sl.callout || sl.quote || 'Key evidence or visual focus'), font: fonts.display, ukuran: 34, tebal: 700, warna: palette.text, lh: 1.22 }
+            { tipe: 'teks', teks: String(sl.callout || sl.quote), font: fonts.display, ukuran: 34, tebal: 700, warna: palette.text, lh: 1.22 }
           ]
         })
       }
@@ -1581,7 +1617,9 @@ export function buildPresentationDoc({
       }
     } else if (type === 'closing') {
       const copyW = Math.round(cw * .64), panelX = mx + copyW + 60, panelW = W - mx - panelX
-      els.push({ tipe: 'kotak', nama: 'Closing visual panel', x: panelX, y: Math.round(H * .17), w: panelW, h: Math.round(H * .66), fill: palette.surface || palette.bg,
+      if (subject || coverSeed % 2) {
+        deckPlate(els,{x:panelX,y:my,w:panelW,h:H-2*my},null,vizTheme,coverSeed)
+      } else els.push({ tipe: 'kotak', nama: 'Closing visual panel', x: panelX, y: Math.round(H * .17), w: panelW, h: Math.round(H * .66), fill: palette.surface || palette.bg,
         garis: { tebal: 1, warna: rule }, radius, dekoratif: true },
         { tipe: 'path', nama: 'Closing section mark', x: panelX + Math.round(panelW * .28), y: Math.round(H * .29), w: Math.round(panelW * .44), h: Math.round(H * .39), vb: [100, 160],
           d: 'M2 158V72Q2 2 98 2V158M22 158V80Q22 26 78 24V158M42 158V83Q42 53 58 48V158', garis: { warna: accent, tebal: 3 }, dekoratif: true })

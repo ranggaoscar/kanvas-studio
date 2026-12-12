@@ -3,6 +3,13 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.11.0]
+
+- Review the requested page count, title and numeric details alongside the visual QA score. The editor flags changes as you work.
+- Preserve numeric boundaries in dates and quarters. Filter common layout ratios, pixel dimensions and outline numbering from the brief checks.
+- Draw editable illustrations for screen printing, reusable containers, the water cycle and live music. Keep supplied photos in their own layouts.
+- Respect the Indonesian `satuan` field on presentation charts and ask the visual planner for proportional charts with explicit units.
+
 ## [0.10.0]
 
 - Trace AI edits on their actual layers. The sweep follows zoom, pan, rotation and measured text. It stays out of exports and respects reduced motion.

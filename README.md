@@ -77,6 +77,8 @@ Jun,720
 
 MCP clients can use `kanvas_presentation` with `data: { headers, rows }` in place of `slides` for an Indonesian data deck. Use `kanvas_campaign` with `layout: "concepts"` for poster variations or `layout: "poster"` for one editorial composition. Supported poster formats include `ig-feed`, `ig-story`, `ig-square` and `a4`.
 
+In a presentation, use `chart.unit` or `chart.satuan` to label values. For compact numbers, include the scale in the slide heading, for example “Penjualan cabang (juta rupiah)”. A cover about screen printing, reusable lunch boxes, the water cycle or a concert can use editable vector artwork. Supplying a cover photo takes precedence.
+
 ### Referensi AI
 
 The first draft appears a page at a time when a streaming provider sends the style and complete pages in order. The drawer shows a preliminary layout and then the rendered comparison. A provider returning a single JSON response shows previews once its response arrives. Original product photos appear in the rendered comparison only. A preview is temporary and can change during review.
@@ -89,7 +91,7 @@ The second call gets a compressed contact sheet and optional reference. It rates
 
 Use **3 konsep** to compare any page side by side. Scores apply to a full proposal. Append one page or all slides without a model call. The editor keeps the original pages and includes appended pages in PowerPoint exports. Unselected alternatives stay in the editable file. The engine checks explicit titles and numeric anchors against visible text. Review all claims before sharing.
 
-The document stores the style profile, measurements and critique under `meta.reference`. It does not embed the reference. Use **Agen AI** when you want to place an original photo or edit existing work. Check factual copy and visual quality before use. The QA score measures layout checks, not aesthetic similarity.
+The document stores the style profile, measurements and critique under `meta.reference`. It also keeps the page count and selected text and numeric details in `meta.brief`. Open **Cek brief** to review discrepancies as you edit. **QA visual** scores layout and contrast separately. Check all claims against the source before sharing. Use **Agen AI** to place an original photo or edit existing work.
 
 ### Kampanye
 

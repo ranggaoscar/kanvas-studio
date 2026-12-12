@@ -2572,6 +2572,50 @@ function useQaSamples(doc) {
   return result?.doc===doc && result.revision===revision ? result.samples : null
 }
 
+/* <brief-check> */
+// Shared by the editor and server. Store only the anchors, never the original brief.
+function checkCopy(doc, brief = {}) {
+  const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/\s+/g, ' ').trim()
+    .replace(/\brp\.?\s*(?=\d)/g, 'rp')
+    .replace(/(\d)\s+(?=%|juta\b|ribu\b|miliar\b|unit\b|km\b)/g, '$1')
+  const lines = (doc.artboards || []).flatMap(a => (a.elemen || [])
+    .filter(e => e.tipe === 'teks' && !e.hidden && e.opacity !== 0)
+    .map(e => normalize(e.teks)))
+  const content = lines.join('|')
+  const missing = []
+  for (const item of Array.isArray(brief.facts) ? brief.facts.slice(0,32) : []) {
+    const fact = normalize(item)
+    if (!fact) continue
+    let at = -1, found = false
+    while ((at = content.indexOf(fact, at + 1)) >= 0) {
+      const left = content.slice(Math.max(0, at - 2), at)
+      const right = content.slice(at + fact.length, at + fact.length + 2)
+      if (!/\d[.,:]?$/.test(left) && !/^[.,:]?\d/.test(right)) { found = true; break }
+    }
+    if (!found) missing.push(String(item))
+  }
+  if (brief.title && !lines.join(' ').includes(normalize(brief.title))) missing.unshift(String(brief.title))
+  return missing
+}
+
+function checkBrief(doc) {
+  const brief = doc.meta?.brief
+  if (!brief) return []
+  const issues = []
+  for (const warning of Array.isArray(brief.unitWarnings) ? brief.unitWarnings.slice(0,32) : []) {
+    const page = doc.artboards[Number(/^Slide (\d+) /.exec(warning)?.[1])-1]
+    if (page && !page.elemen.some(e => e.tipe === 'teks' &&
+      /(?:\b(?:juta|ribu|miliar|rupiah|idr|persen|usd|unit|kg)\b|%|\brp\s*\d)/i.test(e.teks))) issues.push(String(warning))
+  }
+  if (Number.isInteger(brief.pages) && brief.pages !== doc.artboards.length)
+    issues.push('Jumlah halaman ' + doc.artboards.length + ' dari ' + brief.pages + ' yang diminta.')
+  const missing = checkCopy(doc, brief)
+  if (missing.length) issues.push('Cek materi yang belum cocok: ' + missing.join(', ') + '.')
+  return issues
+}
+/* </brief-check> */
+
 function hitungQaCepat(doc, samples = null) {
   if (!doc?.artboards?.length) return { skor: 0, masalah: ['No artboards.'], saran: [], metrik: [] }
   doc = resolveDocTokens(doc)
@@ -4223,7 +4267,9 @@ function MenuQa({ qa }) {
     else { await S.ctx.os.writeClipboard(teks); host.notify({ kind: 'info', message: 'QA checklist copied to clipboard for your agent.' }) }
   }
   return h('div', { className: 'kv-menu kanan kv-qmenu', ref: tempelMenu(true) },
-    h('div', { className: 'kv-kmenu-kepala' }, h('b', null, `QA editor · ${qa.skor}/100`), h('span', { className: 'kv-qstat' }, qa.masalah.length ? `${qa.masalah.length} issue(s)` : 'Clean ✓')),
+    h('div', { className: 'kv-kmenu-kepala' }, h('b', null, `QA visual · ${qa.skor}/100`), h('span', { className: 'kv-qstat' }, qa.masalah.length ? `${qa.masalah.length} issue(s)` : 'Visual ✓')),
+    qa.briefIssues.map(issue => h('p', { key: issue, className: 'kv-qstat', style: { whiteSpace: 'normal', overflowWrap: 'anywhere' } }, '⚠ ' + issue)),
+    !qa.briefIssues.length && S.doc.meta?.brief ? h('p', { style: { fontSize: 12 } }, 'Pemeriksaan brief · ' + (S.doc.meta.brief.facts?.length ? 'angka acuan dan jumlah halaman cocok.' : 'jumlah halaman cocok.')) : null,
     h('p',{style:{fontSize:12,margin:'4px 0 10px'}},qa.sampled ? 'Kontras dari render · '+qa.sampled+' layer teks. Klik halaman untuk melihatnya.' : 'Pemeriksaan geometri dan warna dasar.'),
     qa.metrik.map(m => h('button', { key: m.id, type:'button', className: 'kv-qmet', style:{width:'100%',cursor:'pointer'}, onClick:()=>{
       const ab=S.doc.artboards.find(a=>a.id===m.id)
@@ -4342,7 +4388,8 @@ function EditKampanye({doc}) {
 }
 function Atas({ diPane } = {}) {
   const qa = hitungQaCepat(S.doc,useQaSamples(S.doc)), br = brandAktif()
-  const qaCls = qa.masalah.length || qa.skor < 65 ? 'err' : qa.skor < 85 ? 'warn' : 'ok'
+  qa.briefIssues = checkBrief(S.doc)
+  const qaCls = qa.masalah.length || qa.skor < 65 ? 'err' : qa.skor < 85 || qa.briefIssues.length ? 'warn' : 'ok'
   return h('header', { className: 'kv-top' },
     h('div', { className: 'kv-brand' }, h(Logo), h('span', null, 'Kanvas Studio')),
     h('select', { className: 'kv-file', value: S.file || '', onChange: e => buka(e.target.value) }, S.files.map(f => h('option', { key: f, value: f }, f.replace(/\.kanvas\.json$/i, '')))),
@@ -4376,7 +4423,7 @@ function Atas({ diPane } = {}) {
       '🎨', h('span', { className: 'kv-lbl' }, br ? ` ${br.name.slice(0, 12)}` : ' Brand')),
       S.menu === 'brand' ? h(MenuBrand) : null),
     h('div', { className: 'kv-dd' }, h('button', { className: 'kv-qa ' + qaCls, title: 'Live Visual QA Score & Inspector', onClick: () => { S.menu = S.menu === 'qa' ? null : 'qa'; emit() } },
-      (qa.masalah.length ? '⚠ ' : '✓ ') + 'QA ' + qa.skor),
+      qa.briefIssues.length ? '⚠ Cek brief' : (qa.masalah.length ? '⚠ ' : '✓ ') + 'QA visual ' + qa.skor),
       S.menu === 'qa' ? h(MenuQa, { qa }) : null),
     h('button', { className: 'kv-ghost kv-ic', title: S.tema === 'terang' ? 'Dark theme' : 'Light theme', onClick: () => { S.tema = S.tema === 'terang' ? 'gelap' : 'terang'; S.ctx.storage.set('tema', S.tema); emit() } }, S.tema === 'terang' ? '☾' : '☀'),
     h('button', { className: 'kv-ghost', onClick: () => { S.present = Math.max(0, S.doc.artboards.findIndex(a => a.id === S.ab)); emit() } }, '▶', h('span', { className: 'kv-lbl' }, ' Present')),

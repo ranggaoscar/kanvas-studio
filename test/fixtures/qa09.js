@@ -59,6 +59,7 @@ async function run(){
     verify(result.masalah.some(m=>m.includes('overlaps text')),'Actual overlap was missed')
     verify(result.masalah.some(m=>m.includes('contrast')),'Actual contrast failure was missed')
   }
+  engine.S.doc.meta.brief={pages:1}
   const open=await find('.kv-study-open')
   open.click()
   const page=await find('.kv-study-pages button:nth-of-type(2)')
@@ -73,6 +74,11 @@ async function run(){
   const boards=engine.S.doc.artboards
   verify(boards.length===3 && boards[1].elemen[0].teks==='Opening-1' && boards[2].elemen[0].teks==='Body-4','Wrong deck copied')
   verify(new Set(boards.flatMap(a=>a.elemen.map(e=>e.id))).size===5,'IDs collided')
+  const changed=await find('.kv-qa')
+  verify(changed.textContent.includes('Cek brief'),'Page-count change must not leave an all-clear badge')
+  changed.click()
+  const menu=await find('.kv-qmenu')
+  verify(menu.textContent.includes('3 dari 1') && menu.textContent.includes('QA visual'),'Visual and brief QA must be separate')
   output.textContent='PASS'
 }
 run().catch(err=>{output.textContent=String(err)})

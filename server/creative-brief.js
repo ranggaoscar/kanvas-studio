@@ -62,23 +62,21 @@ export function creativeBrief(prompt,format) {
   const source=text.split(/(?:materi|isi|copy|data)\s*:\s*/i).at(-1)
     .replace(/\b\d+\s*(?:slides?|halaman)\b/gi,' ')
     .replace(/\b(?:slides?|halaman)\s*(?:ke[- ]?)?\d{1,2}\b(?![.,]\d|%)/gi,' ')
+    .replace(/\b(?:16\s*:\s*9|9\s*:\s*16|4\s*:\s*5|4\s*:\s*3|3\s*:\s*4|1\s*:\s*1)\b/gi,
+      (ratio,i,s)=>/\b(?:skor|hasil|kedudukan|imbang|campuran|perbandingan)\s*$/i.test(s.slice(0,i)) ? ratio : ' ')
+    .replace(/\b\d{3,5}\s*[x×]\s*\d{3,5}\s*(?:px\b)?/gi,' ')
+    .replace(/\b[aA][0-6]\b/g,' ')
+    .replace(/\b(?:urutan|susunan|outline|struktur)\b[^\n]*/gi, list => {
+      let next=1
+      return list.replace(/(^(?:urutan|susunan|outline|struktur)\s+|[:,;]\s*|\s+(?:dan|lalu)\s+)(\d{1,2})[.)]?\s+(?=\p{L})/giu,
+        (match,split,n)=>Number(n)===next ? (next++,split) : match)
+    })
+    .replace(/^\s*\d{1,2}[.)]\s+(?=\p{L})/gmu,'')
   const facts=[...new Set(source.match(/(?:Rp\s*)?\d+(?:[.,:]\d+)*(?:\s*(?:juta|ribu|miliar|unit|km|%))?/gi)||[])].slice(0,32)
   const {roles,visual,palette}=industryDirection(domain,format.pages)
   return {domain,motif,priority,title,audience,objective,facts,visual,palette,
     sequence:format.deck ? roles : ['hook + details + action']}
 }
 
-export function checkCopy(doc,brief) {
-  const normalize=s=>s.toLowerCase().replace(/\s/g,'')
-  const content=normalize(doc.artboards.flatMap(a=>a.elemen.filter(e=>e.tipe==='teks').map(e=>e.teks)).join('|'))
-  const missing=brief.facts.filter(f=>{
-    const fact=normalize(f)
-    let at=-1
-    while ((at=content.indexOf(fact,at+1))>=0) {
-      if (!/\d/.test(content[at-1]||'') && !/\d/.test(content[at+fact.length]||'')) return false
-    }
-    return true
-  })
-  if(brief.title && !content.includes(normalize(brief.title))) missing.unshift(brief.title)
-  return missing
-}
+export { checkCopy } from './brief-check.js'
+
