@@ -32,7 +32,7 @@ function resetStore() {
     zoom: 0.4, pan: { x: 60, y: 60 }, tool: 'pilih', undo: [], redo: [], lastSnap: 0,
     dirty: false, saving: false, lastMtime: 0, status: '', fase: 'muat', pesan: '',
     img: {}, menu: null, modal: null, present: null, guides: [], marquee: null, measure: null, rightTab: 'props', ikuti: true, skala: 2, panelKiri: false, panelKanan: true,
-    tema: 'terang', documentBusy: false, robot: true, bot: null, sorot: new Set(), muncul: new Set(), botPlan: null, agenTarget: null, propAb: false, film: true, fokus: false,
+    tema: 'terang', documentBusy: false, robot: true, bot: null, agenTarget: null, propAb: false, film: true, fokus: false,
     chatConfig: null, chatConfigLoaded: false, chatBusy: false, chatDrawerOpen: false, chatDrawerMin: false,
     chatLog: [], chatHistory: [], chatAbort: null, chatDraft: '', chatAttachments: [],
     chatVision: false, productPhoto:false, paletteOnly: false, explorePosters: false, campaignTheme:'auto', revision: null, historyFile: null
@@ -82,7 +82,7 @@ function ubah(fn, gabung) {
   if (S.undo.length && S.doc.artboards.some(ab => ab.elemen.some(e => e.salinan))) catatTimpaan(S.doc, JSON.parse(S.undo.at(-1)))
   tandaiUbah()
 }
-function tandaiUbah() { S.qaRevision = (S.qaRevision || 0) + 1; S.dirty = true; jadwalSimpan(); emit() }
+function tandaiUbah() { if (S.bot || S.agenTarget) selesaiBot(); S.qaRevision = (S.qaRevision || 0) + 1; S.dirty = true; jadwalSimpan(); emit() }
 function undo() { if (!S.undo.length) return; S.revision = null; S.redo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.undo.pop()); bersihSel(); tandaiUbah() }
 function redo() { if (!S.redo.length) return; S.revision = null; S.undo.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.redo.pop()); bersihSel(); tandaiUbah() }
 function bersihSel() { S.sel = S.sel.filter(id => cariEl(id)); if (!abById(S.ab)) S.ab = S.doc?.artboards[0]?.id || null }
@@ -333,6 +333,14 @@ function targetDariArgs(alat, args) {
   return null
 }
 
+// Re-serializing a document can reorder fields without changing the artwork.
+function samaVisual(a,b) {
+  if (a===b) return true
+  if (!a || !b || typeof a!=='object' || typeof b!=='object' || Array.isArray(a)!==Array.isArray(b)) return false
+  const keys=Object.keys(a)
+  return keys.length===Object.keys(b).length && keys.every(key=>Object.hasOwn(b,key) && samaVisual(a[key],b[key]))
+}
+
 // Perubahan dari dokumen lama ke baru, urut per artboard: ubah/tambah sesuai urutan tumpukan, lalu hapus.
 function bedaDoc(lama, baru) {
   const out = []
@@ -340,18 +348,53 @@ function bedaDoc(lama, baru) {
   for (const ab of baru?.artboards || []) {
     const al = abLama.get(ab.id)
     if (!al) { out.push({ ab, el: null, jenis: 'artboard' }); continue }
-    if (al.w !== ab.w || al.h !== ab.h || JSON.stringify(al.bg) !== JSON.stringify(ab.bg)) out.push({ ab, el: null, jenis: 'latar' })
-    const peta = new Map(al.elemen.map(e => [e.id, JSON.stringify(e)]))
+    if (al.w !== ab.w || al.h !== ab.h || !samaVisual(al.bg,ab.bg)) out.push({ ab, el: null, jenis: 'latar' })
+    const peta = new Map(al.elemen.map(e => [e.id, e]))
     const ada = new Set()
     for (const e of ab.elemen) {
       ada.add(e.id)
       const sl = peta.get(e.id)
-      if (sl === undefined) out.push({ ab, el: e, jenis: 'tambah' })
-      else if (sl !== JSON.stringify(e)) out.push({ ab, el: e, jenis: 'ubah' })
+      if (e.sembunyi) {
+        if (sl && !sl.sembunyi) out.push({ ab, el: sl, jenis: 'hapus' })
+      } else if (!sl || sl.sembunyi) out.push({ ab, el: e, jenis: 'tambah' })
+      else if (!samaVisual(sl,e)) out.push({ ab, el: e, jenis: 'ubah', sebelum: sl })
     }
-    for (const e of al.elemen) if (!ada.has(e.id)) out.push({ ab, el: e, jenis: 'hapus' })
+    for (const e of al.elemen) if (!e.sembunyi && !ada.has(e.id)) out.push({ ab, el: e, jenis: 'hapus' })
   }
   return out
+}
+
+// A tool may give us IDs before the modified document arrives. Do not guess
+// a page for ambiguous legacy IDs or scan the active page for an unknown target.
+function sasaranPindai(doc, target) {
+  if (!Array.isArray(target?.elemen) || !target.elemen.length) return []
+  const wanted = new Set(target.elemen.slice(0, 40).filter(id => typeof id === 'string' && id))
+  const found = new Map()
+  for (const ab of doc?.artboards || []) {
+    if (target.artboard && target.artboard !== ab.id) continue
+    for (const el of ab.elemen) {
+      if (!wanted.has(el.id)) continue
+      if (found.has(el.id) || el.sembunyi || el.kunci) found.set(el.id, null)
+      else found.set(el.id, { ab, el, jenis: 'target' })
+    }
+  }
+  return [...found.values()].filter(Boolean)
+}
+
+// Coordinates stay in artboard space. For aligned text the ink can occupy
+// only a small part of the layout slot. Rotation still pivots on the slot.
+function bidangPindai(el, height, rows = []) {
+  const x = el.x || 0, y = el.y || 0, w = el.w || 100
+  let left = x, top = y, right = x + w, bottom = y + height
+  if (el.tipe === 'teks' && rows.length) {
+    left = Math.min(...rows.map(r => r[0]))
+    top = Math.min(...rows.map(r => r[1]))
+    right = Math.max(...rows.map(r => r[2]))
+    bottom = Math.max(...rows.map(r => r[3]))
+  }
+  if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) return null
+  return { x: left, y: top, w: right - left, h: bottom - top,
+    cx: x + w / 2 - left, cy: y + height / 2 - top, rotasi: el.rotasi || 0 }
 }
 
 // Elemen yang digambar untuk sebuah artboard selama robot masih bekerja: id di `belum` = belum
@@ -1142,6 +1185,7 @@ async function buka(path) {
   const gagalBuka = pesan => { S.status = pesan; if (!S.doc) S.fase = 'pilih-file'; S.ctx.storage.remove('file'); host.notify({ kind: 'info', message: pesan }); emit() }
   if (!r.ok) return gagalBuka('Could not open ' + path + ': ' + (r.message || r.error))
   let d; try { d = normalisasi(JSON.parse(r.text)) } catch (e) { return gagalBuka('Design file is damaged (' + path + '): ' + e.message) }
+  selesaiBot()
   Object.assign(S, { doc: d, file: path, sel: [], patchArea: null, ab: d.artboards[0]?.id || null, undo: [], redo: [], dirty: false, edit: null, fase: 'siap', revision: null })
   S.lastMtime = r.mtimeMs || (await S.ctx.files.stat(S.folder.id, path)).mtimeMs || 0
   S.ctx.storage.set('file', path)
@@ -1184,10 +1228,10 @@ let _tick = 0, _agenFile = null
 // Dipakai di app lokal maupun panel Hermes (selama MCP menulis ke ruang kerja yang sama).
 async function cekAgen() {
   const r = await S.ctx.files.readText(S.folder.id, '_agen.json').catch(() => null)
-  if (!r?.ok) { if (S.agenSibuk) { S.agenSibuk = false; emit() } return }
+  if (!r?.ok) { if (S.agenSibuk || S.agenTarget) { S.agenSibuk = false; S.agenTarget = null; emit() } return }
   let a; try { a = JSON.parse(r.text) } catch { return }
   const sibuk = Date.now() - (a.waktu || 0) < 9000
-  const tgt = sibuk && a.target && a.file === S.file ? a.target : null
+  const tgt = sibuk && a.target?.elemen?.length && a.file === S.file && !S.bot && S.robot ? a.target : null
   if (JSON.stringify(tgt) !== JSON.stringify(S.agenTarget)) { S.agenTarget = tgt; emit() }
   if (sibuk !== !!S.agenSibuk) { S.agenSibuk = sibuk; emit() }
   bukaOtomatisBilaPerlu()
@@ -1213,60 +1257,87 @@ async function pantau() {
     if (baru.length || S.files.length !== lama.size) emit()
   }
   if (!S.folder || !S.file || S.saving || S.dirty || !S.ctx) return
-  const st = await S.ctx.files.stat(S.folder.id, S.file)
-  if (!st.ok || !st.exists || !(st.mtimeMs > S.lastMtime + 2)) return
+  const watchedFile = S.file, watchedDoc = S.doc
+  const st = await S.ctx.files.stat(S.folder.id, watchedFile)
+  if (watchedFile !== S.file || watchedDoc !== S.doc || !st.ok || !st.exists || !(st.mtimeMs > S.lastMtime + 2)) return
   const r = await S.ctx.files.readText(S.folder.id, S.file)
   if (!r.ok) return
   let d; try { d = normalisasi(JSON.parse(r.text)) } catch { return }   // agent sedang menulis → coba lagi nanti
-  if (S.dirty || S.saving) return
+  if (watchedFile !== S.file || watchedDoc !== S.doc || S.dirty || S.saving) return
   const lamaAb = S.doc?.artboards.length || 0, lamaDoc = S.doc
   snap()                         // perubahan agent bisa di-undo
   S.doc = d; S.lastMtime = st.mtimeMs; bersihSel()
-  if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, d), lamaDoc)
+  pindaiPerubahan(lamaDoc,d)
   for (const k of Object.keys(S.img)) if (S.img[k].status === 'gagal') delete S.img[k]
   S.status = 'Updated by agent · ' + new Date().toLocaleTimeString()
   if (S.ikuti && d.artboards.length > lamaAb) { S.ab = d.artboards.at(-1).id; setTimeout(() => fitAb(abAktif()), 30) }
   emit()
 }
-/* ---------- robot pekerja: menunjukkan bagian yang diubah agent ---------- */
-function pesanBot({ ab, el, jenis }) {
-  if (!el) return jenis === 'artboard' ? `Setting up ${ab.nama}` : `Styling the ${ab.nama} background`
-  if (jenis === 'hapus') return el.tipe === 'teks' ? `Removing “${String(el.teks || '').replace(/\s+/g, ' ').slice(0, 30)}”` : 'Removing element'
-  const baru = jenis === 'tambah', t = String(el.teks || '').replace(/\s+/g, ' ')
-  if (el.tipe === 'teks') return `${baru ? 'Writing' : 'Editing'} “${t.slice(0, 30)}${t.length > 30 ? '…' : ''}”`
-  if (el.tipe === 'gambar') return baru ? 'Placing image' : 'Adjusting image'
-  return baru ? 'Drawing shape' : 'Adjusting shape'
-}
-let _botT = null
+/* ---------- AI edit feedback, separate from document state ---------- */
+let _botT = null, _scanSeq = 0
 const kurangiGerak = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-function selesaiBot() { S.botPlan = null; S.muncul = new Set() }
-// Robot pekerja: setiap perubahan dipindai dulu di tempatnya, baru versi barunya muncul (sapuan kiri→kanan).
-// Elemen yang belum dikerjakan tetap tampil versi lamanya, jadi pengguna melihat persis bagian mana yang berubah.
-function jalankanBot(list, lamaDoc = null) {
-  clearTimeout(_botT); selesaiBot()
-  if (!list.length) return
-  if (!S.robot) return
-  const animasi = lamaDoc && !kurangiGerak()
-  if (animasi) S.botPlan = { lama: lamaDoc, belum: new Set(list.filter(x => x.el).map(x => x.el.id)) }
-  S.sorot = new Set(list.filter(x => x.el && x.jenis !== 'hapus').map(x => x.el.id))
-  const jeda = Math.max(220, Math.min(820, Math.round(9000 / list.length)))
-  let i = 0
-  const langkah = () => {
-    if (i >= list.length) {
-      selesaiBot()
-      S.bot = { ...S.bot, mode: 'selesai', pesan: `Done · ${list.length} change${list.length > 1 ? 's' : ''}` }; emit()
-      _botT = setTimeout(() => { S.bot = null; S.sorot = new Set(); emit() }, 2600); return
-    }
-    const t = list[i++]
-    S.bot = { mode: 'kerja', abId: t.ab.id, elId: t.el?.id || null, pesan: pesanBot(t), n: i, total: list.length }
-    emit()
-    _botT = setTimeout(() => {
-      if (S.botPlan && t.el) { S.botPlan.belum.delete(t.el.id); if (t.jenis !== 'hapus') S.muncul.add(t.el.id); emit() }
-      _botT = setTimeout(langkah, Math.round(jeda * 0.45))
-    }, Math.round(jeda * 0.55))
-  }
-  langkah()
+function selesaiBot() {
+  clearTimeout(_botT)
+  S.bot = null
+  S.agenTarget = null
 }
+
+function mulaiPindai(file, target, request) {
+  if (!S.robot || !S.doc || file !== S.file || S.fase !== 'siap' || S.present != null) return
+  const changes = sasaranPindai(S.doc, target).filter(({ ab, el }) => !terkunci(ab, el))
+  if (!changes.length) return
+  pasangPindai(changes, request)
+}
+
+function akhiriPindai(request) {
+  if (!request || request !== S.bot?.request) return
+  selesaiBot()
+  emit()
+}
+
+function pasangPindai(changes, request = null) {
+  selesaiBot()
+  const seq = ++_scanSeq
+  S.bot = { file:S.file, seq, request, changes }
+  // Pending feedback ends with the request. A timeout also covers disconnected hosts.
+  _botT = setTimeout(() => {
+    if (S.bot?.seq !== seq) return
+    selesaiBot()
+    emit()
+  }, request ? 120000 : kurangiGerak() ? 650 : 1500)
+  emit()
+}
+
+function jalankanBot(list) {
+  if (!list.length || !S.robot || S.present != null) return
+  // New content is usable immediately. All changed layers sweep in parallel.
+  pasangPindai(list)
+}
+
+function statusPindai() {
+  if (!S.robot || S.present != null) return null
+  if (S.bot && S.bot.file === S.file) {
+    const changes = S.bot.changes
+    return S.bot.request ? 'Editing selection…' : `Done · ${changes.length} change${changes.length > 1 ? 's' : ''}`
+  }
+  return S.agenSibuk && !S.dirty && !S.saving ? 'Reading the canvas…' : null
+}
+
+function pindaiPerubahan(before, after, ids, boardId) {
+  if (!before || !after || !S.robot) return
+  terapkanTata(after)
+  const tokenChange = !samaVisual(before.tokens,after.tokens) ||
+    after.artboards.some((a,i)=>!samaVisual(a.tokens,before.artboards[i]?.tokens))
+  const diff = tokenChange ? bedaDoc(resolveDocTokens(before),resolveDocTokens(after)) : bedaDoc(before, after)
+  const touched = Array.isArray(ids) && ids.length ? new Set(ids) : null
+  if (!touched) return jalankanBot(diff)
+  const exact = diff.filter(({ab, el}) => (!boardId || boardId === ab.id) &&
+    (el ? touched.has(el.id) : touched.has(ab.id)))
+  // A watcher may already have loaded the same edit before the API reply.
+  if (exact.length) jalankanBot(exact)
+  else if (!S.bot || S.bot.request) jalankanBot(sasaranPindai(after,{artboard:boardId,elemen:ids}))
+}
+
 // logo Kanvas Studio: K dari tiga batang; kaki coral = "bar" agent yang sedang bekerja
 const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%"><rect width="64" height="64" rx="15" fill="#101634"/><rect x="16" y="15" width="8.5" height="34" rx="4.25" fill="#F3F0E9"/><path d="M30.5 32 L45 17.5" stroke="#F3F0E9" stroke-width="8.5" stroke-linecap="round"/><path class="kvl-kaki" d="M30.5 32 L45 46.5" stroke="#FF4D3D" stroke-width="8.5" stroke-linecap="round"/></svg>`
 const Logo = ({ className }) => h('i', { className: 'kv-logo ' + (className || ''), dangerouslySetInnerHTML: { __html: LOGO_SVG } })
@@ -1281,66 +1352,92 @@ const useSibuk = host.state?.busyBySession && host.state?.focusedSessionId && ty
       return !!(S.sesiAgent && m?.[S.sesiAgent]) || !!S.agenSibuk
     }
   : () => { useStore(); return !!S.agenSibuk }
-/* ---------- bar agent: kursor + label yang bergerak ke bagian yang sedang dikerjakan ---------- */
-const PESAN_MIKIR = ['Reading the canvas…', 'Scanning the layout…', 'Measuring spacing & text…', 'Planning changes…']
-const AGEN = { tick: 0 }
-// apa yang sedang "disentuh" agent: artboard + (opsional) elemen
-function targetAgen(sibuk) {
-  const b = S.bot
-  if (b && (b.mode === 'kerja' || b.mode === 'selesai')) {
-    const ab = abById(b.abId); if (!ab) return null
-    const f = b.elId ? cariEl(b.elId) : null
-    return { mode: b.mode, ab, el: f && f.ab === ab ? f.el : null }
+// Geometry is local to the artboard. The parent .kv-world owns pan and zoom,
+// so a wheel event cannot leave the beam behind the moving canvas.
+function posisiPindai(ab, raw, sebelum) {
+  if (!raw) return { x:0,y:0,w:ab.w,h:ab.h,cx:ab.w/2,cy:ab.h/2,rotasi:0 }
+  const tokens = abTokens(ab)
+  const el = resolveElementTokens(raw,tokens)
+  if (el.tipe==='gambar' && el.fit==='contain') {
+    const im = S.img[el.src]?.im
+    if (im?.naturalWidth && im.naturalHeight) {
+      const scale = Math.min(el.w/im.naturalWidth,el.h/im.naturalHeight)
+      const w = im.naturalWidth*scale, h = im.naturalHeight*scale
+      return bidangPindai({...el,x:el.x+(el.w-w)/2,y:el.y+(el.h-h)/2,w},h)
+    }
   }
-  if (!sibuk) return null
-  const tgt = S.agenTarget
-  const ab = (tgt?.artboard && abById(tgt.artboard)) || abAktif(); if (!ab) return null
-  const ids = (tgt?.elemen || []).filter(id => { const f = cariEl(id); return f && f.ab === ab })
-  return { mode: 'mikir', ab, el: ids.length ? cariEl(ids[AGEN.tick % ids.length]).el : null }
+  if (el.tipe !== 'teks') return bidangPindai(el, tinggi(el,tokens))
+  const layout = layoutTeks(el,tokens)
+  let rows = qaLines(el,layout,true)
+  // For a copy-only edit in a multiline block leave unchanged lines alone.
+  if (sebelum?.tipe === 'teks' && sebelum.teks !== el.teks) {
+    const old = resolveElementTokens(sebelum,tokens)
+    const prev = layoutTeks(old,tokens)
+    if (prev.lines.length === layout.lines.length && rows.length === layout.lines.length &&
+        prev.lh === layout.lh && old.x === el.x && old.y === el.y && old.w === el.w &&
+        old.rata === el.rata && old.rotasi === el.rotasi && old.warna === el.warna &&
+        old.spasi === el.spasi && fontStr(old,tokens) === fontStr(el,tokens)) {
+      const changed = rows.filter((_,i) => layout.lines[i] !== prev.lines[i])
+      if (changed.length) rows = changed
+    }
+  }
+  return bidangPindai(el, layout.h, rows)
 }
-function kotakTarget(t) {
-  if (!t.el) return { x: t.ab.x, y: t.ab.y, w: t.ab.w, h: t.ab.h }
-  return { x: t.ab.x + t.el.x, y: t.ab.y + t.el.y, w: t.el.w || 100, h: tinggi(t.el) }
+
+function lencanaPindai(ab,el,r) {
+  if (!el || r.rotasi || r.y*S.zoom<31 || r.h*S.zoom<12) return null
+  const w=45/S.zoom, y=r.y-30/S.zoom
+  const tokens=abTokens(ab)
+  for (const left of [r.x,r.x+r.w-w]) {
+    if (left<0 || left+w>ab.w) continue
+    const overlap=ab.elemen.some(other=>{
+      if (other===el || other.sembunyi || other.tipe!=='teks') return false
+      if (other.x>=left+w || other.x+(other.w||400)<=left || other.y>=r.y) return false
+      return qaLines(resolveElementTokens(other,tokens)).some(([x0,y0,x1,y1])=>
+        x0<left+w && x1>left && y0<r.y && y1>y)
+    })
+    if (!overlap) return h('span',{className:'kv-scan-tag',style:{left:left-r.x}},'AI')
+  }
+  return null
 }
-// lapisan di dalam dunia kanvas (ikut zoom): pindaian artboard + bingkai kerja di elemen
+
 function AgentKerja() {
   const sibuk = useSibuk()
-  if (!S.robot || S.present != null) return null
-  const t = targetAgen(sibuk); if (!t) return null
-  const z = S.zoom, ab = t.ab, k = kotakTarget(t), pad = 6 / z
-  const vars = { '--t': 1.5 / z + 'px', '--d': 7 / z + 'px', '--hs': 8 / z + 'px' }
-  return h(Fragment, null,
-    t.mode !== 'selesai' ? h('div', { className: 'kv-scan kv-scan-' + t.mode, style: { left: ab.x, top: ab.y, width: ab.w, height: ab.h, ...vars } },
-      h('div', { className: 'kv-scan-band' }),
-      ['nw', 'ne', 'sw', 'se'].map(c => h('i', { key: c, className: 'kv-scan-sudut kv-sd-' + c, style: { width: 28 / z, height: 28 / z, borderWidth: 3 / z } }))) : null,
-    t.el ? h('div', { className: 'kv-kerja kv-kerja-' + t.mode, style: { left: k.x - pad, top: k.y - pad, width: k.w + pad * 2, height: k.h + pad * 2, transform: t.el.rotasi ? `rotate(${t.el.rotasi}deg)` : undefined, ...vars } },
-      h('div', { className: 'kv-kerja-isi' }),
-      ['nw', 'ne', 'sw', 'se'].map(c => h('i', { key: c, className: 'kv-kh kv-h-' + c }))) : null)
-}
-// lapisan layar (tidak ikut zoom): kursor + label kerja
-function AgentKursor() {
-  const sibuk = useSibuk()
-  useEffect(() => {
-    if (!sibuk || S.bot) return
-    const id = setInterval(() => { AGEN.tick++; emit() }, 1900)
-    return () => clearInterval(id)
-  }, [sibuk, !!S.bot])
-  if (!S.robot || S.present != null) return null
-  const t = targetAgen(sibuk); if (!t) return null
-  const b = S.bot, v = ukuranView(), k = kotakTarget(t)
-  const pesan = t.mode === 'mikir' ? PESAN_MIKIR[AGEN.tick % PESAN_MIKIR.length] : b.pesan
-  // ujung kursor di pojok kanan-bawah bingkai kerja (atau dekat pojok kiri-atas artboard)
-  let x = S.pan.x + (t.el ? k.x + k.w : k.x + 24) * S.zoom + 4, y = S.pan.y + (t.el ? k.y + k.h : k.y + 24) * S.zoom + 4
-  x = Math.max(8, Math.min(v.w - 24, x)); y = Math.max(8, Math.min(v.h - 140, y))
-  const balik = x > v.w - 290   // mepet tepi kanan → label di kiri kursor
-  return h('div', { className: 'kv-agen kv-agen-' + t.mode + (balik ? ' kv-agen-balik' : ''), style: { transform: `translate(${x}px, ${y}px)` } },
-    h('i', { className: 'kv-agen-kursor', dangerouslySetInnerHTML: { __html: KURSOR_SVG } }),
-    h('div', { className: 'kv-agen-bar' },
-      h(Logo, { className: 'kv-agen-logo' }),
-      h('span', { className: 'kv-agen-teks', key: pesan }, pesan),
-      t.mode === 'kerja' && b.total > 1 ? h('b', { className: 'kv-agen-n' }, `${b.n}/${b.total}`) : null,
-      t.mode === 'selesai' ? h('b', { className: 'kv-agen-ok' }, '✓') : null,
-      t.mode !== 'selesai' ? h('i', { className: 'kv-agen-prog' }, h('i', { style: t.mode === 'kerja' ? { width: Math.round(b.n / b.total * 100) + '%' } : null })) : null))
+  if (!S.robot || S.present != null || !S.doc) return null
+  const bot = S.bot?.file === S.file ? S.bot : null
+  const items = bot ? bot.changes : sibuk ? sasaranPindai(S.doc,S.agenTarget) : []
+  if (!items.length) return null
+  const pending = !bot || !!bot.request
+  const groups = new Map()
+  let n = 0
+  for (const change of items) {
+    const ab = abById(change.ab.id)
+    if (!ab || !artboardTerlihat(ab)) continue
+    const el = change.jenis === 'hapus' ? change.el :
+      change.el ? ab.elemen.find(e=>e.id===change.el.id) : null
+    if (change.el && (!el || el.sembunyi || el.id===S.edit || (pending && terkunci(ab,el)))) continue
+    const rect = posisiPindai(ab,el,change.sebelum)
+    if (!rect) continue
+    if (!groups.has(ab)) groups.set(ab,[])
+    groups.get(ab).push({el,rect,jenis:change.jenis,order:n++})
+    if (n>=24) break
+  }
+  return h(Fragment,null,[...groups].map(([ab,marks])=>
+    h('div',{key:ab.id,className:'kv-scan-plane','aria-hidden':true,'data-scan-board':ab.id,
+      style:{left:ab.x,top:ab.y,width:ab.w,height:ab.h}},marks.map(({el,rect:r,jenis,order})=>{
+        const style = {left:r.x,top:r.y,width:r.w,height:r.h,
+          transform:r.rotasi?'rotate('+r.rotasi+'deg)':undefined,transformOrigin:r.cx+'px '+r.cy+'px',
+          '--scan-delay': Math.min(5,order)*47+'ms',
+          '--scan-radius':el?.tipe==='elips'?'50%':(el?.radius||0)+'px'}
+        return h('div',{key:JSON.stringify([bot?.seq,el?.id,jenis]),className:'kv-scan '+(pending?'kv-scan-live':'kv-scan-commit')+(el?'':' kv-scan-board'),
+          style,'data-scan-id':el?.id,'data-scan-kind':jenis},
+          h('div',{className:'kv-scan-clip'},
+            h('div',{className:'kv-scan-band'},
+              h('i',{className:'kv-scan-flare'}),h('i',{className:'kv-scan-star'}))),
+          h('div',{className:'kv-scan-reticle'}),
+          pending && order===0 ? lencanaPindai(ab,el,r) : null,
+          h('div',{className:'kv-scan-finish'}))
+      }))))
 }
 
 // template bawaan: app lokal → /dist/template.json, Hermes → folder data plugin (disalin install.ps1)
@@ -1448,13 +1545,21 @@ function pasangBridge() {
     if (location.origin && location.origin !== 'null' && e.origin !== location.origin) return
     const d = e.data
     if (!d || typeof d !== 'object') return
-    if (d.type === 'kanvas:home') { S.fase = 'pilih-file'; S.sel = []; emit(); return }
+    if (d.type === 'kanvas:scan') {
+      if (e.source !== window.parent || !d.request || d.file !== S.file) return
+      if (d.stop) akhiriPindai(d.request)
+      else mulaiPindai(d.file,d.target,d.request)
+      return
+    }
+    if (d.type === 'kanvas:home') { selesaiBot(); S.fase = 'pilih-file'; S.sel = []; emit(); return }
     if (d.type === 'kanvas:open_tokens') { if (S.doc) { S.panelKanan = true; S.propAb = true; S.rightTab = 'tokens'; emit() } return }
     if (d.type === 'kanvas:apply_vibe' && typeof d.preset === 'string' && TOKEN_PRESETS[d.preset] && S.doc) {
+      const prev = resolveDocTokens(S.doc)
       ubah(doc => {
         restyleDeckTheme(doc, d.preset)
         kirimBridge({ type: 'kanvas:tokens_updated', file: S.file, tokens: doc.tokens, tema: doc.tema || d.preset })
       })
+      pindaiPerubahan(prev,resolveDocTokens(S.doc))
       host.notify({ kind: 'info', message: `Vibe "${TOKEN_PRESETS[d.preset].label}" diterapkan ke seluruh slide (0 kredit).` })
       return
     }
@@ -1465,28 +1570,28 @@ function pasangBridge() {
       emit(); tulisAktif(); return
     }
     if (d.type === 'kanvas:apply_doc' && d.doc && Array.isArray(d.doc.artboards)) {
+      if (d.file && (d.file !== S.file || S.fase !== 'siap')) return
+      const before = S.doc
       snap()
-      S.doc = normalisasi(JSON.parse(JSON.stringify(d.doc)))
+      S.doc = normalisasi(clone(d.doc))
       if (d.focusArtboard && abById(d.focusArtboard)) S.ab = d.focusArtboard
-      if (Array.isArray(d.touchedIds) && d.touchedIds.length) {
-        S.sorot = new Set(d.touchedIds)
-        setTimeout(() => { S.sorot = new Set(); emit() }, 2200)
-      }
       bersihSel()
       muatFontDoc(S.doc).then(() => emit()).catch(() => {})
       if (d.persist !== false) tandaiUbah(); else { S.lastMtime = Date.now() + 2500; emit() }
+      pindaiPerubahan(before,S.doc,d.touchedIds,d.artboardId)
       if (d.fit) setTimeout(() => fitSemua(), 80)
       return
     }
     if (d.type === 'kanvas:sync' && typeof d.file === 'string' && d.file) {
       if (S.fase === 'siap' && S.file === d.file && S.doc) {
         if (!S.dirty && !S.saving) {
+          const expected = S.doc
           const r = await S.ctx?.files?.readText(S.folder?.id || 'data', d.file).catch(() => null)
-          if (r?.ok) {
+          if (r?.ok && expected===S.doc && S.file===d.file && !S.dirty && !S.saving) {
             try {
               const lamaDoc = S.doc, baru = normalisasi(JSON.parse(r.text))
               snap(); S.doc = baru; S.lastMtime = r.mtimeMs || Date.now(); bersihSel()
-              if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, baru), lamaDoc)
+              pindaiPerubahan(lamaDoc,baru)
               emit()
             } catch {}
           }
@@ -2395,16 +2500,23 @@ function sisipDataViz(jenis) {
 // Live Visual QA score & diagnostics right inside the canvas toolbar
 // Measure each line on its own baseline, including alignment and letter spacing.
 // A right-aligned value and a left-aligned label may share the same layout slot.
-function qaLines(el, L = layoutTeks(el)) {
+function qaLines(el, L = layoutTeks(el), ink = false) {
   const ctx = mctx()
   ctx.font = fontStr(el)
   const w = el.w || 400, x = el.x || 0, y = el.y || 0
   const align = el.rata === 'tengah' ? .5 : el.rata === 'kanan' ? 1 : 0
   return L.lines.flatMap((line, i) => {
     if (!line.trim()) return []
-    const width = ctx.measureText(line).width + (el.spasi || 0) * Math.max(0,line.length - 1)
+    const metrics = ctx.measureText(line)
+    const spacing = (el.spasi || 0) * Math.max(0,line.length - 1)
+    const width = metrics.width + spacing
     const left = x + align * (w - width)
     const cy = y + (i + .5) * L.lh, half = (el.ukuran || 32) * .43
+    if (ink && Number.isFinite(metrics.fontBoundingBoxAscent) && metrics.actualBoundingBoxAscent+metrics.actualBoundingBoxDescent>0) {
+      const baseline=cy+(metrics.fontBoundingBoxAscent-metrics.fontBoundingBoxDescent)/2
+      return [[left-metrics.actualBoundingBoxLeft-1,baseline-metrics.actualBoundingBoxAscent-1,
+        left+metrics.actualBoundingBoxRight+spacing+1,baseline+metrics.actualBoundingBoxDescent+1]]
+    }
     return [[left, cy-half, left+width, cy+half]]
   })
 }
@@ -2751,18 +2863,20 @@ function tempelGambarChat(e) {
 
 async function muatUlangFileDariChat(file) {
   if (!file || !S.folder) return
+  const originFile = S.file, originDoc = S.doc
   await muatDaftar()
+  if (S.file !== originFile || S.doc !== originDoc) return
   if (file !== S.file || S.fase !== 'siap') {
     if (S.files.includes(file)) await buka(file)
     return
   }
   const r = await S.ctx.files.readText(S.folder.id, file)
-  if (!r.ok) return
+  if (!r.ok || S.file !== originFile || S.doc !== originDoc || S.dirty || S.saving) return
   let d; try { d = normalisasi(JSON.parse(r.text)) } catch { return }
   const lamaDoc = S.doc, lamaAb = S.doc?.artboards.length || 0
   snap()
   S.doc = d; S.lastMtime = r.mtimeMs || Date.now(); bersihSel()
-  if (lamaDoc) jalankanBot(bedaDoc(lamaDoc, d))
+  pindaiPerubahan(lamaDoc,d)
   for (const k of Object.keys(S.img)) if (S.img[k].status === 'gagal') delete S.img[k]
   S.status = 'Diperbarui AI · ' + new Date().toLocaleTimeString()
   if (S.ikuti && d.artboards.length > lamaAb) { S.ab = d.artboards.at(-1).id; setTimeout(() => fitAb(abAktif()), 30) }
@@ -2801,6 +2915,7 @@ async function revisiLokal(chat, prompt) {
       S.revision = null
       reply = forward ? 'Langkah terakhir diulangi.' : 'Langkah terakhir dibatalkan.'
     } else {
+      const previousDoc = { artboards:S.doc.artboards }
       const result = chat.revise(S.doc, {
         prompt: command, artboard: S.ab, selection: S.sel, previous: S.revision,
         measure(el, ab) {
@@ -2815,6 +2930,7 @@ async function revisiLokal(chat, prompt) {
         S.ab = result.artboard
         if (before !== S.ab) { S.sel = []; S.propAb = false }
       })
+      pindaiPerubahan(previousDoc,S.doc)
       S.revision = result.context
       reply = result.text
     }
@@ -2865,7 +2981,11 @@ async function kirimChatLokal({ prompt = '', attachments, mode = 'agent', style 
   emit()
 
   const buangThinking = () => { S.chatLog = S.chatLog.filter(x => x.kind !== 'thinking') }
-  let updatedCanvas = null
+  let updatedCanvas = null, scanRequest = null
+  if (mode === 'agent' && S.sel.length && /\b(ini|terpilih|pilihan|selected|this|these)\b/i.test(teks)) {
+    scanRequest = uid('scan')
+    mulaiPindai(S.file,{artboard:S.ab,elemen:S.sel},scanRequest)
+  }
 
   try {
     await chat({
@@ -2883,16 +3003,29 @@ async function kirimChatLokal({ prompt = '', attachments, mode = 'agent', style 
       signal: ac.signal,
       onEvent: ev => {
         if (!ev) return
-        if (ev.type === 'thinking') {
+        if (ev.type === 'design_preview' || ev.type === 'design_sheet') {
+          const cur = S.chatLog.find(x=>x.kind==='thinking')
+          if (cur && /^data:image\/(svg\+xml|jpeg);base64,/.test(ev.src)) {
+            cur.preview=ev.src
+            cur.previewLabel=ev.type==='design_sheet' ? 'Perbandingan tiga konsep' : 'Draf halaman '+ev.index+' dari '+ev.total
+            emit()
+          }
+        } else if (ev.type === 'thinking') {
           const cur = S.chatLog.find(x => x.kind === 'thinking')
           if (cur) cur.text = ev.message || 'Menyusun rencana desain…'
           else S.chatLog = [...S.chatLog, { id: uid('ck'), kind: 'thinking', text: ev.message || 'Menyusun rencana desain…' }]
           emit()
         } else if (ev.type === 'tool_call') {
+          if (ev.target) {
+            scanRequest = uid('scan')
+            mulaiPindai(ev.file,ev.target,scanRequest)
+          }
           buangThinking()
           S.chatLog = [...S.chatLog, { id: uid('ct'), kind: 'tool', toolId: ev.id, name: ev.name, label: labelAlatRamah(ev.name, ev.label), status: 'running', summary: '' }]
           emit()
         } else if (ev.type === 'tool_result') {
+          akhiriPindai(scanRequest)
+          scanRequest = null
           const item = [...S.chatLog].reverse().find(x => x.kind === 'tool' && (x.toolId === ev.id || (x.name === ev.name && x.status === 'running')))
           if (item) { item.status = ev.ok === false ? 'error' : 'done'; item.summary = ev.summary || '' }
           emit()
@@ -2922,6 +3055,7 @@ async function kirimChatLokal({ prompt = '', attachments, mode = 'agent', style 
       }
     })
   } finally {
+    akhiriPindai(scanRequest)
     buangThinking()
     S.chatBusy = false
     S.chatAbort = null
@@ -3077,7 +3211,11 @@ function AgentProgressDrawer() {
         if (item.kind === 'user') return h('div', { key: item.id, className: 'kv-dmsg kv-dmsg-user' },
           h('span', null, item.text),
           item.attachments?.length ? h('div', { className: 'kv-dmsg-atts' }, item.attachments.map((n, i) => h('em', { key: i }, ikonLampiran(n) + ' ' + n))) : null)
-        if (item.kind === 'thinking') return h('div', { key: item.id, className: 'kv-dstep running' }, h('i', { className: 'kv-dspin' }), h('span', null, item.text))
+        if (item.kind === 'thinking') return h('div',{key:item.id},
+          item.preview ? h('figure',{style:{margin:'0 0 10px'}},
+            h('img',{src:item.preview,alt:item.previewLabel,style:{display:'block',width:'100%',height:146,objectFit:'contain'}}),
+            h('figcaption',{style:{fontSize:12,paddingTop:6}},item.previewLabel)) : null,
+          h('div', { className: 'kv-dstep running' }, h('i', { className: 'kv-dspin' }), h('span', null, item.text)))
         if (item.kind === 'tool') return h('div', { key: item.id, className: 'kv-dstep ' + item.status },
           h('i', { className: item.status === 'running' ? 'kv-dspin' : 'kv-dcheck' }, item.status === 'done' ? '✓' : item.status === 'error' ? '!' : ''),
           h('span', null, item.label))
@@ -3254,42 +3392,41 @@ function FloatingPromptBar() {
           }, '↑'))))
 }
 /* =============== 8. KOMPONEN TAMPILAN =============== */
-const kelasEl = el => [S.sorot.has(el.id) ? 'kv-sorot' : '', S.muncul.has(el.id) ? 'kv-muncul' : ''].filter(Boolean).join(' ') || undefined
 function ElView({ el: rawEl, tokens }) {
   const el = resolveElementTokens(rawEl, tokens)
   const w = el.w || 100, hh = tinggi(el, tokens)
   const st = { position: 'absolute', left: el.x, top: el.y, width: w, height: hh, opacity: el.opacity ?? 1, transform: el.rotasi ? `rotate(${el.rotasi}deg)` : undefined, display: el.sembunyi ? 'none' : undefined, boxSizing: 'border-box' }
   if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
     Object.assign(st, { background: fillCss(el.fill), borderRadius: el.tipe === 'elips' ? '50%' : (el.radius || 0), border: el.garis?.tebal ? `${el.garis.tebal}px solid ${el.garis.warna || '#000'}` : undefined, boxShadow: el.bayangan ? '0 18px 48px rgba(16,22,52,.28)' : undefined })
-    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st })
+    return h('div', { 'data-id': el.id, style: st })
   }
   if (el.tipe === 'teks') {
     if (S.edit === el.id) return null
     const L = layoutTeks(el, tokens)
     Object.assign(st, { font: fontStr(el, tokens), color: el.warna || '#101634', letterSpacing: (el.spasi || 0) + 'px', textAlign: el.rata === 'tengah' ? 'center' : el.rata === 'kanan' ? 'right' : 'left' })
-    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st }, L.lines.map((ln, i) => h('div', { key: i, style: { height: L.lh, lineHeight: L.lh + 'px', whiteSpace: 'pre' } }, ln || '\u200b')))
+    return h('div', { 'data-id': el.id, style: st }, L.lines.map((ln, i) => h('div', { key: i, style: { height: L.lh, lineHeight: L.lh + 'px', whiteSpace: 'pre' } }, ln || '\u200b')))
   }
   if (el.tipe === 'path') {
     const k = skalaPath(el), gid = 'kvg-' + el.id, sw = el.garis?.tebal ? el.garis.tebal / Math.min(k.sx, k.sy) : 0
-    return h('div', { 'data-id': el.id, className: kelasEl(el), style: { ...st, filter: el.bayangan ? 'drop-shadow(0 18px 24px rgba(16,22,52,.28))' : undefined } },
+    return h('div', { 'data-id': el.id, style: { ...st, filter: el.bayangan ? 'drop-shadow(0 18px 24px rgba(16,22,52,.28))' : undefined } },
       h('svg', { width: '100%', height: '100%', viewBox: `0 0 ${k.vw} ${k.vh}`, preserveAspectRatio: 'none', style: { overflow: 'visible', display: 'block' } },
         isGrad(el.fill) ? h('defs', null, h('linearGradient', { id: gid, ...gradSvg(el.fill) }, el.fill.warna.map((c, i) => h('stop', { key: i, offset: el.fill.warna.length === 1 ? 0 : i / (el.fill.warna.length - 1), stopColor: c })))) : null,
         h('path', { d: String(el.d || ''), fill: isGrad(el.fill) ? `url(#${gid})` : (el.fill || 'none'), fillRule: el.aturan === 'evenodd' ? 'evenodd' : 'nonzero', stroke: sw ? (el.garis.warna || '#101634') : 'none', strokeWidth: sw, strokeLinecap: CAP[el.ujung] || 'round', strokeLinejoin: el.ujung === 'datar' ? 'miter' : 'round' })))
   }
   if (el.tipe === 'chart') {
-    return h('div', { 'data-id': el.id, className: kelasEl(el), style: { ...st, overflow: 'hidden', borderRadius: el.radius || 0 }, dangerouslySetInnerHTML: { __html: chartSvgString(el, tokens) } })
+    return h('div', { 'data-id': el.id, style: { ...st, overflow: 'hidden', borderRadius: el.radius || 0 }, dangerouslySetInnerHTML: { __html: chartSvgString(el, tokens) } })
   }
   if (el.tipe === 'gambar') {
     const gm = gambar(el.src)
     Object.assign(st, { borderRadius: el.radius || 0, overflow: 'hidden', background: gm ? `center/${el.fit === 'contain' ? 'contain' : 'cover'} no-repeat url("${gm.url}")` : 'repeating-conic-gradient(#e9ebf2 0 25%, #f7f8fb 0 50%) 0 0/24px 24px' })
-    return h('div', { 'data-id': el.id, className: kelasEl(el), style: st }, gm ? null : h('div', { className: 'kv-ph' }, S.img[el.src]?.status === 'gagal' ? 'Image not found' : 'Loading image…'))
+    return h('div', { 'data-id': el.id, style: st }, gm ? null : h('div', { className: 'kv-ph' }, S.img[el.src]?.status === 'gagal' ? 'Image not found' : 'Loading image…'))
   }
   return null
 }
 function AbIsi({ ab }) {
   const tokens = abTokens(ab)
   const bg = resolveFillTokens(ab.bg || '#FFFFFF', tokens)
-  const els = S.botPlan ? tampilBertahap(ab, S.botPlan.lama.artboards.find(a => a.id === ab.id) || null, S.botPlan.belum) : ab.elemen
+  const els = ab.elemen
   return h('div', { style: { position: 'absolute', inset: 0, background: fillCss(bg), overflow: 'hidden' } }, els.map(el => h(ElView, { key: el.id, el, tokens })))
 }
 function Thumb({ ab, lebar }) {
@@ -4521,7 +4658,7 @@ function KanvasApp({ diPane } = {}) {
     isi = h(Fragment, null, S.fokus ? null : h(Atas, { diPane }),
       h('div', { className: 'kv-main' + (hasChat ? ' kv-has-chat' : '') + (props ? ' kv-r-open' : '') },
         h(Kanvas),
-        h(AgentKursor), h(KomentarPopover),
+        h(KomentarPopover),
         !S.fokus && S.panelKiri ? h(PanelKiri) : null,
         !S.fokus && props ? h('div', { className: 'kv-float kv-float-r' }, h('button', { className: 'kv-x kv-xr', title: 'Close panel', onClick: () => { S.sel = []; S.propAb = false; emit() } }, '✕'), h(PanelKanan)) : null,
         !S.fokus && S.film ? h(StripSlide) : null,
@@ -4536,9 +4673,9 @@ function KanvasApp({ diPane } = {}) {
           h('button', { ref: el => { ZOOM_BTN.el = el }, className: 'kv-zoom', title: 'Zoom to fit (Shift+1)', onClick: fitSemua }, Math.round(S.zoom * 100) + '%'),
           h('button', { title: 'Zoom in', onClick: () => { const v = ukuranView(); zoomDi(1.25, v.w / 2, v.h / 2) } }, '+'))),
       S.fokus ? null : h('footer', { className: 'kv-status' },
-        h('span', null, S.status || (S.dirty ? 'Unsaved…' : 'Saved ✓')),
+        h('span', {role:'status'}, statusPindai() || S.status || (S.dirty ? 'Unsaved…' : 'Saved ✓')),
         h('label', null, h('input', { type: 'checkbox', checked: S.ikuti, onChange: e => { S.ikuti = e.target.checked; emit() } }), 'Follow agent'),
-        h('label', null, h('input', { type: 'checkbox', checked: S.robot, onChange: e => { S.robot = e.target.checked; S.ctx.storage.set('robot', S.robot); emit() } }), 'Agent animation'),
+        h('label', null, h('input', { type: 'checkbox', checked: S.robot, onChange: e => { S.robot = e.target.checked; if (!S.robot) selesaiBot(); S.ctx.storage.set('robot', S.robot); emit() } }), 'Agent animation'),
         h('span', { style: { flex: 1 } }),
         h(PilihRuang),
         h('span', { className: 'kv-path', title: pathLengkap(S.file) || '' }, S.file),
@@ -4864,55 +5001,35 @@ const CSS = `
 .kv-ruangbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ui-text-tertiary)}.kv-ruangbar .kv-ruang{height:28px;font-size:12px;max-width:260px}
 .kv-sbtn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;font:inherit;font-size:11px;padding:0 6px;cursor:pointer;opacity:.85}.kv-sbtn:hover{opacity:1}
 .kv-sdot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#ff4d3d,#ff9a3c)}.kv-sdot.on{background:#FF4D3D;animation:kvdenyut 1s ease-in-out infinite}@keyframes kvdenyut{50%{opacity:.3}}
-/* sorot elemen yang diubah agent (tipis, setelah bingkai kerja lewat) */
-.kv-sorot{outline:2px dashed rgba(255,77,61,.55);outline-offset:3px}
-.kv-muncul{animation:kvmuncul .6s cubic-bezier(.22,1,.36,1) both}
-@keyframes kvmuncul{0%{clip-path:inset(0 100% 0 0);filter:blur(5px);opacity:.35}60%{filter:blur(1px);opacity:1}100%{clip-path:inset(0 0 0 0);filter:none;opacity:1}}
-@media (prefers-reduced-motion:reduce){.kv-muncul{animation:none}}
-/* pindaian artboard */
-.kv-scan{position:absolute;pointer-events:none;overflow:hidden;z-index:3}
-.kv-scan-band{position:absolute;left:0;right:0;height:38%;top:-38%;background:linear-gradient(180deg,rgba(255,77,61,0) 0%,rgba(255,77,61,.05) 55%,rgba(255,122,61,.16) 100%);border-bottom:var(--t) solid #FF4D3D;box-shadow:0 0 calc(var(--t)*14) rgba(255,77,61,.55);animation:kvscan 2.6s cubic-bezier(.45,0,.55,1) infinite}
-.kv-scan-band::after{content:'';position:absolute;inset:0;background-image:radial-gradient(rgba(255,77,61,.28) calc(var(--t)*.9),transparent 0);background-size:calc(var(--d)*4) calc(var(--d)*4);-webkit-mask:linear-gradient(180deg,transparent,#000);mask:linear-gradient(180deg,transparent,#000)}
-.kv-scan-kerja .kv-scan-band{animation-duration:1.5s;opacity:.75}
-@keyframes kvscan{from{top:-38%}to{top:100%}}
-.kv-scan-sudut{position:absolute;border-style:none;border-color:#FF4D3D;opacity:.9}
-.kv-sd-nw{left:0;top:0;border-left-style:solid;border-top-style:solid}.kv-sd-ne{right:0;top:0;border-right-style:solid;border-top-style:solid}
-.kv-sd-sw{left:0;bottom:0;border-left-style:solid;border-bottom-style:solid}.kv-sd-se{right:0;bottom:0;border-right-style:solid;border-bottom-style:solid}
-/* bingkai kerja: semut berbaris + kilau di elemen yang sedang diedit */
-.kv-kerja{position:absolute;pointer-events:none;z-index:4;transition:left .5s cubic-bezier(.22,1,.36,1),top .5s cubic-bezier(.22,1,.36,1),width .5s cubic-bezier(.22,1,.36,1),height .5s cubic-bezier(.22,1,.36,1);background:linear-gradient(90deg,#FF4D3D 50%,transparent 0) repeat-x 0 0/var(--d) var(--t),linear-gradient(90deg,#FF4D3D 50%,transparent 0) repeat-x 0 100%/var(--d) var(--t),linear-gradient(0deg,#FF4D3D 50%,transparent 0) repeat-y 0 0/var(--t) var(--d),linear-gradient(0deg,#FF4D3D 50%,transparent 0) repeat-y 100% 0/var(--t) var(--d);animation:kvsemut .5s linear infinite}
-@keyframes kvsemut{to{background-position:var(--d) 0,calc(var(--d)*-1) 100%,0 calc(var(--d)*-1),100% var(--d)}}
-.kv-kerja-isi{position:absolute;inset:var(--t);overflow:hidden;background:rgba(255,77,61,.06)}
-.kv-kerja-isi::after{content:'';position:absolute;top:0;bottom:0;width:45%;left:-45%;background:linear-gradient(100deg,transparent,rgba(255,180,120,.35),transparent);animation:kvkilau 1.2s ease-in-out infinite}
-.kv-kerja-mikir .kv-kerja-isi{background:transparent}
-.kv-kerja-mikir .kv-kerja-isi::after{animation-duration:1.9s;opacity:.6}
-.kv-kerja-selesai{animation:none;background:none;outline:var(--t) solid #06D6A0}
-.kv-kerja-selesai .kv-kerja-isi::after{display:none}
-@keyframes kvkilau{to{left:110%}}
-.kv-kh{position:absolute;width:var(--hs);height:var(--hs);background:#fff;border:var(--t) solid #FF4D3D;border-radius:2px;box-sizing:border-box}
-.kv-kh.kv-h-nw{left:calc(var(--hs)/-2);top:calc(var(--hs)/-2)}.kv-kh.kv-h-ne{right:calc(var(--hs)/-2);top:calc(var(--hs)/-2)}
-.kv-kh.kv-h-sw{left:calc(var(--hs)/-2);bottom:calc(var(--hs)/-2)}.kv-kh.kv-h-se{right:calc(var(--hs)/-2);bottom:calc(var(--hs)/-2)}
-.kv-kerja-selesai .kv-kh{border-color:#06D6A0}
-/* kursor + bar agent */
-.kv-agen{position:absolute;left:0;top:0;z-index:20;pointer-events:none;transition:transform .55s cubic-bezier(.22,1,.36,1)}
-.kv-agen-kursor{position:absolute;left:-3px;top:-3px;line-height:0;filter:drop-shadow(0 2px 4px rgba(16,22,52,.35))}
-.kv-agen-bar{position:relative;margin:16px 0 0 14px;display:flex;align-items:center;gap:7px;max-width:250px;padding:5px 10px 5px 5px;border-radius:10px;background:#101634;color:#F3F0E9;font:700 12px "Plus Jakarta Sans",system-ui,sans-serif;box-shadow:0 10px 26px rgba(16,22,52,.35),0 0 0 1px rgba(255,255,255,.06) inset;overflow:hidden}
-.kv-agen-balik .kv-agen-bar{position:absolute;right:4px;top:0;margin:16px 0 0;width:max-content}
-.kv-agen-logo{width:20px;height:20px}
-.kv-agen-logo .kvl-kaki{transform-origin:30.5px 32px;animation:kvkaki .7s ease-in-out infinite alternate}
-.kv-agen-selesai .kv-agen-logo .kvl-kaki{animation:none}
-@keyframes kvkaki{from{transform:rotate(-10deg)}to{transform:rotate(8deg)}}
-.kv-agen-teks{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:linear-gradient(90deg,#F3F0E9 0%,#F3F0E9 35%,#FFB08A 50%,#F3F0E9 65%,#F3F0E9 100%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:kvteks 1.6s linear infinite,kvmasuk .3s ease-out}
-.kv-agen-selesai .kv-agen-teks{animation:kvmasuk .3s ease-out;color:#F3F0E9;background:none}
-@keyframes kvteks{from{background-position:100% 0}to{background-position:-50% 0}}
-@keyframes kvmasuk{from{opacity:0;transform:translateY(4px)}}
-.kv-agen-n{font-size:10.5px;font-variant-numeric:tabular-nums;color:#FF8A6B;padding-left:2px}
-.kv-agen-ok{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;background:#06D6A0;color:#101634;font-size:10px}
-.kv-agen-prog{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.08)}
-.kv-agen-prog i{position:absolute;left:0;top:0;bottom:0;width:30%;background:linear-gradient(90deg,#FF4D3D,#FFA23C);transition:width .4s}
-.kv-agen-mikir .kv-agen-prog i{animation:kvprog 1.3s ease-in-out infinite}
-@keyframes kvprog{0%{left:-30%}100%{left:100%}}
-.kv-agen-selesai .kv-agen-bar{background:linear-gradient(135deg,#0b8f73,#118AB2)}
-@media (prefers-reduced-motion: reduce){.kv-agen,.kv-agen *,.kv-scan,.kv-scan *,.kv-kerja,.kv-kerja *{animation:none!important;transition:none!important}.kv-scan-band{top:auto;bottom:0}}
+/* The beam is clipped to the changed layer. All moving parts are transform/opacity only. */
+.kv-scan-plane{position:absolute;z-index:4;overflow:hidden;pointer-events:none;--su:calc(1px / var(--kv-z,1))}
+.kv-scan-plane *{pointer-events:none!important}
+.kv-scan{position:absolute;isolation:isolate;--violet:#8154ff;--aqua:#41eaff;--rim:calc(1.5 * var(--su))}
+.kv-scan-clip,.kv-scan-reticle,.kv-scan-finish,.kv-scan-band{position:absolute;inset:0}
+.kv-scan-clip{overflow:hidden;border-radius:var(--scan-radius);background:rgba(126,92,255,.075);box-shadow:inset 0 0 0 var(--su) #9576ff99}
+.kv-scan-band{animation:kv-beam .79s cubic-bezier(.29,.04,.25,1) var(--scan-delay) both}
+.kv-scan-live .kv-scan-band{animation:kv-beam 1.48s cubic-bezier(.42,0,.24,1) var(--scan-delay) infinite both}
+.kv-scan-band::before,.kv-scan-band::after{content:"";position:absolute;top:0;right:0;bottom:0}
+.kv-scan-band::before{width:clamp(calc(36 * var(--su)),43%,calc(156 * var(--su)));background:linear-gradient(90deg,transparent,#8251ff42 44%,#895bff80 74%,#53dcff9c 97%,#cbfcffb0)}
+.kv-scan-band::after{width:calc(2 * var(--su));background:linear-gradient(#c5abff,#fff 27%,#fff 73%,#81ffff);box-shadow:0 0 0 var(--su) #716affaa,0 0 calc(6 * var(--su)) calc(2 * var(--su)) var(--aqua),0 0 calc(14 * var(--su)) calc(4 * var(--su)) #7645ffb3}
+.kv-scan-flare{position:absolute;top:0;right:0;bottom:0;width:clamp(calc(16 * var(--su)),36%,calc(110 * var(--su)));background:radial-gradient(circle,#fff9 calc(.8 * var(--su)),transparent var(--su)) 0 0/calc(6 * var(--su)) calc(6 * var(--su));mask-image:linear-gradient(90deg,transparent,#000)}
+.kv-scan-star,.kv-scan-tag::before{background:white;clip-path:polygon(50% 0,62% 36%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 36%)}
+.kv-scan-star{position:absolute;z-index:2;right:0;top:35%;width:calc(14 * var(--su));height:calc(14 * var(--su));transform:translate(44%,-50%)}
+.kv-scan-reticle{inset:calc(-3 * var(--su));--arm:min(30%,calc(10 * var(--su)));--stroke:linear-gradient(var(--violet),var(--violet));background:var(--stroke) left top,var(--stroke) right top,var(--stroke) left bottom,var(--stroke) right bottom,var(--stroke) left top,var(--stroke) right top,var(--stroke) left bottom,var(--stroke) right bottom;background-size:var(--arm) var(--rim),var(--arm) var(--rim),var(--arm) var(--rim),var(--arm) var(--rim),var(--rim) var(--arm),var(--rim) var(--arm),var(--rim) var(--arm),var(--rim) var(--arm);background-repeat:no-repeat}
+.kv-scan-tag{position:absolute;display:flex;align-items:center;gap:4px;left:0;bottom:calc(100% + 7 * var(--su));transform-origin:bottom left;transform:scale(calc(1 / var(--kv-z,1)));border-radius:6px 6px 6px 1px;padding:3px 7px;background:linear-gradient(110deg,#5835c2,#7544f2);color:#fff;font:700 11px/14px system-ui;white-space:nowrap;box-shadow:0 2px 7px #22125033}
+.kv-scan-tag::before{content:"";width:11px;height:11px;background:#c4faff}
+.kv-scan-finish{opacity:0;border-radius:var(--scan-radius);box-shadow:inset 0 0 0 var(--rim) #0fb995,inset 0 0 calc(12 * var(--su)) #1eebbc35}
+.kv-scan-commit{animation:kv-scan-out 1.2s ease-out var(--scan-delay) both}
+.kv-scan-commit .kv-scan-finish{animation:kv-scan-confirm 1.2s ease-out var(--scan-delay) both}
+.kv-scan-board .kv-scan-clip{background:transparent}
+@keyframes kv-beam{0%{transform:translate3d(-102%,0,0);opacity:0}10%,82%{opacity:1}100%{transform:translate3d(8%,0,0);opacity:0}}
+@keyframes kv-scan-out{0%{opacity:0}8%,79%{opacity:1}100%{opacity:0}}
+@keyframes kv-scan-confirm{0%,50%{opacity:0}67%,90%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .kv-scan,.kv-scan *{animation:none!important;transition:none!important}
+  .kv-scan-band{display:none}
+  .kv-scan-commit .kv-scan-finish{opacity:1}
+}
 /* v0.3.0 UI: Art Direction pills, Brand Kit cards/drawer, Data Viz/Smart Resize menus, Live QA badge, subtle Support footer */
 .kv-gaya-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:11px;color:#9BA2CE}
 .kv-gaya-bar button{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#C9CCE8;border-radius:999px;padding:3px 9px;font:600 11px "Plus Jakarta Sans",system-ui}
@@ -5131,12 +5248,12 @@ export default {
   id: 'kanvas-studio',
   name: 'Kanvas Studio',
   register(ctx) {
-    resetStore(); S.ctx = ctx; S.tema = ctx.storage.get('tema', 'terang'); S.robot = ctx.storage.get('robot', true); S.sesiAgent = ctx.storage.get('sesiAgent', null)
+    selesaiBot(); resetStore(); S.ctx = ctx; S.tema = ctx.storage.get('tema', 'terang'); S.robot = ctx.storage.get('robot', true); S.sesiAgent = ctx.storage.get('sesiAgent', null)
     const st = document.createElement('style'); st.textContent = CSS; document.head.append(st)
     const lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.href = GOOGLE_FONTS; document.head.append(lk)
     const fontSiap = () => emit()
     document.fonts?.addEventListener?.('loadingdone', fontSiap)
-    ctx.onDispose(() => { st.remove(); lk.remove(); document.fonts?.removeEventListener?.('loadingdone', fontSiap); clearTimeout(_simpanT); clearTimeout(_aktifT); if (S.dirty) simpanSekarang() })
+    ctx.onDispose(() => { selesaiBot(); st.remove(); lk.remove(); document.fonts?.removeEventListener?.('loadingdone', fontSiap); clearTimeout(_simpanT); clearTimeout(_aktifT); if (S.dirty) simpanSekarang() })
     pasangBridge()
     ctx.setInterval(() => { pantau().catch(() => {}) }, 1200)
     siapFolder().catch(e => { S.fase = 'error'; S.pesan = e?.message || String(e); emit() })

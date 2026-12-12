@@ -3,6 +3,13 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.10.0]
+
+- Trace AI edits on their actual layers. The sweep follows zoom, pan, rotation and measured text. It stays out of exports and respects reduced motion.
+- Preview each validated page of a streamed visual plan before final review. Buffered providers remain supported.
+- Expand concise layer descriptions, proportional bars and numbered processes locally. The original full plan format still works.
+- Show a temporary three-concept comparison during review. Only a complete, checked document enters the workspace.
+
 ## [0.9.0]
 
 - Streamline Vision review input. Reuse rendered pages when the selected design is unchanged, clean and validated by the host.

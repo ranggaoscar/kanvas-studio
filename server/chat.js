@@ -5,6 +5,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, chmodSync, realpath
 import { join, dirname, extname, sep } from 'node:path'
 import { RUANG, jalur, tulisAtomik, tandaiAgen, aktif, bacaDesain } from './ruang.js'
 import { planInstant } from './instant.js'
+import { targetDariArgs } from './agen-visual.js'
 import { fastQa } from './fast-qa.js'
 import { createFromReference } from './reference.js'
 import { catalogFromBrief, inspectProduct } from './product.js'
@@ -309,7 +310,7 @@ function detectCanvasFile(toolName, args, resultText, activeFile) {
   return null
 }
 
-async function callUpstreamCompletion({ cfg, messages, tools, signal, onThinking }) {
+async function callUpstreamCompletion({ cfg, messages, tools, signal, onThinking, onContent }) {
   const endpoint = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions'
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`
@@ -377,7 +378,10 @@ async function callUpstreamCompletion({ cfg, messages, tools, signal, onThinking
           onThinking?.('Menyusun rencana desain…')
         }
       }
-      if (typeof delta.content === 'string') content += delta.content
+      if (typeof delta.content === 'string') {
+        content += delta.content
+        onContent?.(delta.content)
+      }
       if (Array.isArray(delta.tool_calls)) {
         for (const tc of delta.tool_calls) {
           const idx = tc.index ?? 0
@@ -492,9 +496,11 @@ export async function handleChatStream(req, res, body = {}, studioHandle = null)
           validateUnchanged:()=>{ check(); return true },
           prompt:prompt + (style ? '\nArt direction: ' + style : ''), url:previews[0]?.image_url.url,
           progress:message => send('thinking',{message}),
-          complete:async messages => {
+          onPage: page => send('design_preview',page),
+          onSheet: sheet => send('design_sheet',sheet),
+          complete:async (messages,step,onContent) => {
             check()
-            const response = await callUpstreamCompletion({ cfg:rawCfg, messages, signal:ac.signal })
+            const response = await callUpstreamCompletion({ cfg:rawCfg, messages, signal:ac.signal, onContent })
             return response.content
           },
           render:async draft => {
@@ -592,7 +598,9 @@ export async function handleChatStream(req, res, body = {}, studioHandle = null)
         }
 
         const label = humanToolLabel(toolName, parsedArgs)
-        send('tool_call', { id: tc.id, name: toolName, label, args: summarizeArgs(parsedArgs) })
+        const target = targetDariArgs(toolName, parsedArgs)
+        send('tool_call', { id: tc.id, name: toolName, label, args: summarizeArgs(parsedArgs),
+          ...(target?.elemen.length ? { file: parsedArgs.file || currentFile, target } : {}) })
 
         let toolResult
         if (parseErr) {

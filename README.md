@@ -79,6 +79,8 @@ MCP clients can use `kanvas_presentation` with `data: { headers, rows }` in plac
 
 ### Referensi AI
 
+The first draft appears a page at a time when a streaming provider sends the style and complete pages in order. The drawer shows a preliminary layout and then the rendered comparison. A provider returning a single JSON response shows previews once its response arrives. Original product photos appear in the rendered comparison only. A preview is temporary and can change during review.
+
 Choose **Referensi AI**, describe the audience, decision and required copy, and enable Vision. A JPG or PNG style reference is optional. Ask for a poster or specify 1–6 slides. A deck defaults to three slides. Use a multimodal model that can return JSON. This mode uses two model calls and local Chrome/Edge rendering. It creates a new design.
 
 The first call gets the brief and, when available, a reduced reference and measurements of color, tone and edge distribution. It identifies the audience, goal, central message and art direction. The engine compares three posters or three complete decks with the same copy. Alternative layouts move charts and their labels together and retain the speaker notes. The order rotates by title.
@@ -343,6 +345,8 @@ The v0.3.0 foundation remains available. **v0.4.0** adds faster QA and partial d
 ---
 
 ## Edit on the canvas yourself
+
+With **Agent animation** enabled, the editor highlights known edit targets while work is in progress. A short sweep marks changed layers when the result arrives. For a single-line change inside a paragraph, the highlight follows the edited line. No target means no speculative page scan. The overlay stays out of thumbnails and exports. Switch it off in the footer or use reduced motion for static feedback.
 
 | Action | Shortcut / How |
 |---|---|

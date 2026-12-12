@@ -1,6 +1,7 @@
 // Shared Vision composer. Hosts provide their own model, rendering sandbox and storage.
 // No model-generated code, file paths, image URLs or tool calls cross the scene boundary.
 import { layoutTeksServer } from './layout.js'
+import { pagePrefixes, pagePreview } from './visual-stream.js'
 import { ensureInkContrast } from './dataviz.js'
 import { creativeBrief, checkCopy, MOTIFS } from './creative-brief.js'
 import { drawMotif } from './creative-art.js'
@@ -71,10 +72,10 @@ const designInstruction = [
   'Observe the actual focal point, alignment axes, scale contrast, rhythm of gaps, type treatment, material and light. Describe those properties concisely in the language of the brief. Sample a four-color palette.',
   'Use the measured color coverage, light/dark balance and detail distribution as evidence, not hard constraints. edgeEnergy3x3 runs left to right, top to bottom. Quiet areas are not necessarily empty. Retain the visual logic at the requested aspect ratio.',
   'Translate the principles into a NEW composition specific to the subject. Invent a distinctive editable vector motif from the geometry of the subject. Do not reproduce a logo, watermark, identity or copy from the image. No rigid template, filler, stock claims, made-up dates, metrics or URLs. Use the brief for content. Keep exact supplied wording and numbers.',
-  'Return ONE JSON object only: {"title":"...","style":{"composition":"...","hierarchy":"...","typography":"...","texture":"...","paper":"#RRGGBB","ink":"#RRGGBB","accent":"#RRGGBB","secondary":"#RRGGBB"},"pages":[{"background":"paper","nodes":[...]}]}.',
-  'Each page has 3–32 flat nodes in back-to-front order. Every box [x,y,width,height] is normalized to 0..1000 horizontally AND 0..1000 vertically, top left origin, entirely inside page. Paints use one of paper,ink,accent,secondary. Preserve breathing space. Keep text away from busy visuals. Text is always editable and drawn last.',
-  'Text node: {"kind":"text","role":"title","text":"...","box":[60,60,880,215],"size":96,"weight":700,"font":"sans","paint":"ink","align":"left"}. Use exactly one title per page. Other roles: subtitle,body,detail,cta. Font: sans,serif,mono,display. Align: left,center,right. Size in real pixels: 24–220. Reserve full line height and prevent clipping or overlaps.',
-  'Shape node: {"kind":"rect","box":[...],"paint":"accent"}. Kinds rect, ellipse or path. For a path supply d as a filled SVG path within its own 0..100 by 0..100 viewBox. Only explicit uppercase M L Q C Z commands, each with its own coordinates, spaces between numbers. Use curves and layered silhouettes. One visual argument per slide, consistent palette, distinct compositions across pages.'
+  'Return compact JSON in this order: {"title":"...","style":{"composition":"...","hierarchy":"...","typography":"...","texture":"...","paper":"#RRGGBB","ink":"#RRGGBB","accent":"#RRGGBB","secondary":"#RRGGBB"},"pages":[{"background":"paper","nodes":[...],"notes":"..."}]}. Keep descriptions brief. Write the cover first. Put any optional strategy after pages.',
+  'Use arrays for nodes. Each page needs one title, at least one visual and 3–32 layers after expansion. All boxes [x,y,width,height] use 0..1000 normalized units from top left. Stay on page. Paints: paper,ink,accent,secondary.',
+  'Text: ["title","My title",[60,60,880,215],96,"ink","sans",700,"left"]. Roles title,subtitle,body,detail,cta. Size 24–220 pixels. Optional trailing font (sans/serif/mono/display), weight (400/700) and align (left/center/right). Separate boxes, allow full line height. Draw text last.',
+  'Shapes: ["rect",box,paint], ["ellipse",box,paint] or ["path",box,paint,"M0 0 L100 50 L0 100 Z"]. Use absolute M L Q C Z commands with explicit coordinates in 0..100. Create distinct compositions. For a bar chart use ["bars",box,[["Jan",120],["Feb",190]]] with 2–6 nonnegative data pairs, unit in title. For a process use ["steps",box,["Start","Finish"]] with 2–4 short labels. These expand locally. Never repeat their labels as separate layers.'
 ].join('\n')
 
 const critiqueInstruction = [
@@ -125,6 +126,54 @@ function readNode(n, id) {
     weight:n.weight >= 700 ? 700 : 400, align:n.align || 'left' }
 }
 
+// Short provider output still passes through the same geometry, paint, text
+// and vector validation as the original object schema.
+function expandNode(node,background,format) {
+  if (!Array.isArray(node)) return [node]
+  const [type,box,values,extra]=node
+  if (typeof type==='string' && Object.hasOwn(labels,type)) {
+    const [,text,rect,size,paint,font,weight,align]=node
+    requireValid(node.length>=5 && node.length<=8)
+    return [{kind:'text',role:type,text,box:rect,size,paint,font,weight:weight??(type==='title'?700:400),align}]
+  }
+  if (['rect','ellipse','path'].includes(type)) {
+    requireValid(node.length===(type==='path'?4:3))
+    return [{kind:type,box,paint:values,d:extra}]
+  }
+  requireValid(['bars','steps'].includes(type) && node.length===3 && Array.isArray(values) &&
+    values.length>=2 && values.length<=(type==='bars'?6:4))
+  readNode({kind:'rect',paint:'ink',box},'bounds')
+  const [x,y,w,h]=box
+  const ink=background==='ink'?'paper':'ink'
+  const accent=background==='accent'?ink:'accent'
+  const text=(value,b,size,align='left',weight=400)=>({kind:'text',role:'body',text:value,box:b,size,align,paint:ink,weight})
+  if(type==='bars') {
+    requireValid(values.every(v=>Array.isArray(v)&&v.length===2&&typeof v[0]==='string'&&Number.isFinite(v[1])&&v[1]>=0))
+    const max=Math.max(...values.map(v=>v[1]))
+    const row=h/values.length, size=Math.min(44,Math.max(22,Math.floor(row*format.h*.00043)))
+    const nodes=[{kind:'rect',box:[x+w*.28,y,2,h],paint:ink}]
+    for(const [i,[label,value]] of values.entries()){
+      const top=y+row*i
+      const len=max ? value/max*w*.51 : 0
+      if (len>=1) nodes.push({kind:'rect',box:[x+w*.28,top+row*.24,len,row*.52],paint:value===max?accent:ink})
+      nodes.push(text(label,[x,top+row*.18,w*.25,row*.76],size))
+      nodes.push(text(String(value),[x+w*.30+len,top+row*.18,w*.18,row*.76],size,'left',700))
+    }
+    return nodes
+  }
+  const cell=w/values.length, d=Math.min(88,cell*.55,h*.34), dy=d*format.w/format.h
+  const cy=y+dy/2, first=x+cell/2
+  const nodes=[{kind:'rect',box:[first,cy-2,w-cell,4],paint:accent}]
+  for(const [i,label] of values.entries()){
+    const cx=first+cell*i
+    nodes.push({kind:'ellipse',paint:accent,box:[cx-d/2,y,d,dy]})
+    const size=Math.min(56,Math.max(18,Math.floor(d*format.w*.00043)))
+    nodes.push({...text(String(i+1),[cx-d/2,cy-size*630/format.h,d,size*1260/format.h],size,'center',700),paint:background})
+    nodes.push(text(label,[cx-cell*.46,y+dy+25,cell*.92,h-dy-25],42,'center',700))
+  }
+  return nodes
+}
+
 export function readReferencePlan(raw, format) {
   const plan = decode(raw)
   requireValid(plan?.style && Array.isArray(plan.pages) && plan.pages.length === format.pages, 'Jumlah halaman atau profil gaya tidak sesuai.')
@@ -138,8 +187,10 @@ export function readReferencePlan(raw, format) {
     style[k] = plan.style[k].toUpperCase()
   }
   const pages = plan.pages.map((p,i) => {
-    requireValid(p && PAINTS.includes(p.background) && Array.isArray(p.nodes) && p.nodes.length >= 3 && p.nodes.length <= 32)
-    const nodes = p.nodes.map((n,j) => readNode(n, 'p'+(i+1)+'n'+(j+1)))
+    requireValid(p && PAINTS.includes(p.background) && Array.isArray(p.nodes) && p.nodes.length<=32)
+    const flat=p.nodes.flatMap(n=>expandNode(n,p.background,format))
+    requireValid(flat.length>=3 && flat.length<=32)
+    const nodes = flat.map((n,j) => readNode(n, 'p'+(i+1)+'n'+(j+1)))
     requireValid(nodes.filter(n => n.role === 'title').length === 1 && nodes.some(n=>n.kind!=='text'), 'Setiap halaman perlu judul dan elemen visual.')
     return { background:p.background, nodes, notes:field(p.notes,420) }
   })
@@ -176,7 +227,7 @@ export function composeReference(plan, { w, h }, product=null) {
           h:Math.min(height,h-y),fill:color,...(n.kind==='path' ? { vb:[100,100],d:n.d } : {}) })
         continue
       }
-      const backdrop = shapes.findLast(s => s.tipe==='kotak' && s.x<=x && s.y<=y && s.x+s.w>=x+width && s.y+s.h>=y+height)
+      const backdrop = shapes.findLast(s => (s.tipe==='kotak'||s.tipe==='elips') && s.x<=x && s.y<=y && s.x+s.w>=x+width && s.y+s.h>=y+height)
       const el = { ...pos, tipe:'teks', nama:labels[n.role], teks:n.text, ukuran:n.size, tebal:n.weight,
         font:FONTS[n.font], lh:n.role==='title' ? 1.04 : 1.26, rata:{ left:'kiri',center:'tengah',right:'kanan' }[n.align],
         warna:ensureInkContrast(color,backdrop?.fill || bg), slotHeight:height }
@@ -304,19 +355,33 @@ function repairDraft(doc,metrics) {
   return {candidate,count:changed.size}
 }
 
-export async function createFromReference({ prompt, url, sample, complete, render, validateUnchanged, progress = () => {}, compare = false, briefOnly = false, comparisonVersion = 3, product = null, preferredRoute }) {
+export async function createFromReference({ prompt, url, sample, complete, render, validateUnchanged, onPage, onSheet, progress = () => {}, compare = false, briefOnly = false, comparisonVersion = 3, product = null, preferredRoute }) {
   requireValid(!product || (compare && url && !briefOnly),'Foto produk memerlukan pratinjau.')
   requireValid(prompt && (briefOnly ? !url && compare : /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(url)), 'Tulis brief dan lampirkan satu referensi PNG atau JPG.')
   const format = referenceFormat(prompt)
   progress(briefOnly?'Menentukan audiens, tujuan, dan pesan utama…':'Membaca komposisi, palet, tipografi, dan tekstur…')
   const measured = measureReference(sample)
   const brief=creativeBrief(prompt,format)
-  let plan = readReferencePlan(await complete(designMessages(prompt,url,measured,product),'design'),format)
+  let shown=0
+  function publish(plan,count) {
+    if (!onPage || product || count<=shown) return
+    const page=composeReference(plan,format).artboards[count-1]
+    onPage(pagePreview(page,count,format.pages))
+    shown=count
+  }
+  const fragment=onPage && !product ? pagePrefixes(format.pages,(prefix,count)=>{
+    try { publish(readReferencePlan(prefix,{...format,pages:count}),count) }
+    catch { /* An incomplete preview is optional. Always validate the final answer below. */ }
+  }) : undefined
+  const response=await complete(designMessages(prompt,url,measured,product),'design',fragment)
+  let plan=readReferencePlan(response,format)
+  if (onPage && !product) for (let i=shown+1;i<=format.pages;i++) publish(plan,i)
   progress('Merender komposisi dan mengukur teks…')
   const options = compare ? proposals(plan,format,brief,comparisonVersion,product) : [{key:'A',plan}]
   const docs=options.map(o=>composeReference(o.plan,format,product))
   if (compare) progress('Membandingkan tiga komposisi untuk '+(plan.strategy.audience||brief.audience||'brief ini')+'…')
   const preview = readSheetResult(await render(compare ? compareDocument(docs) : docs[0]),format.pages*options.length)
+  if (compare && onSheet && preview.url.length<=950000) onSheet({src:preview.url,total:format.pages})
   progress('Menilai hierarki, komposisi dan kesesuaian dengan brief…')
   const compact=p=>({...p,nodes:p.nodes.map(({d,...n})=>n)})
   const reviewInput={brief:prompt,measured,style:plan.style,strategy:plan.strategy,
