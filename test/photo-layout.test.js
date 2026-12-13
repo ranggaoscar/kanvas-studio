@@ -52,6 +52,31 @@ test('Editable opening keeps the current copy and IDs across three compositions,
   }
 })
 
+test('A runner keeps full vertical framing and explicit colors, even if the proposed cover is panoramic',()=>{
+  const {doc}=buildPresentationDoc({judul:'Laju Kota',deckStyle:{bg:'#101010',text:'#FFFFFF',accent:'#CAFF00',italic:true,sans:true},
+    slides:[{type:'cover',heading:'Laju Kota',imageSrc:photo,imageAspect:1.5,imageFocus:{x:.68,y:.48},
+      protectSubject:true,photoLayout:'panorama'},{type:'closing',heading:'Konfirmasi ukuranmu',contact:'Sebelum 5 Januari 2027'}]})
+  assert.notEqual(doc.meta.coverReview.layout,'panorama')
+  assert.equal(doc.meta.coverReview.candidates[0].cropRisk,0)
+  const image=doc.artboards[0].elemen.find(e=>e.tipe==='gambar')
+  assert.equal(photoRect(image.photo,image.w,image.h).crop[1],0)
+  for(const board of doc.artboards){
+    assert.equal(board.bg,'#101010')
+    assert.equal(board.vizTheme.accent,'#CAFF00')
+    assert.ok(board.elemen.some(e=>e.miring && e.warna==='#FFFFFF'))
+  }
+})
+
+test('A feature slide reuses a material detail without losing editable labels or generating more media',()=>{
+  const cards=['Meja','Pencahayaan','Dinding','Jendela'].map((label,i)=>({label,value:'Bahan '+String.fromCharCode(65+i),detail:'Sesuai rancangan.'}))
+  const {doc}=buildPresentationDoc({judul:'Ruang Reka',slides:[{type:'cover',heading:'Ruang Reka',imageSrc:photo,imageAspect:1.5},
+    {type:'bento',heading:'Keputusan interior',cards}]})
+  const detail=doc.artboards[1]
+  assert.equal(detail.elemen.find(e=>e.tipe==='gambar').src,photo)
+  for(const c of cards) assert.ok(detail.elemen.some(e=>e.teks?.includes(c.label)))
+  assert.deepEqual(fastQa(doc).masalah,[])
+})
+
 test('Editable PowerPoint retains two crops and only one byte-identical PNG from the Cloud raster envelope',()=>{
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" href="'+photo+'"/></svg>'
   const input=slides.map(s=>({...s,imageAspect:1,imageSrc:'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64')}))

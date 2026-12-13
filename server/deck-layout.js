@@ -1,6 +1,8 @@
 // Compose in slide coordinates. All titles, rows and figures stay editable.
 import { layoutTeksServer } from './layout.js'
 import { deckPlate } from './deck-art.js'
+import { projectMark } from './project-art.js'
+import { subjectDrawing, readSketch, drawSubject } from './slide-art.js'
 
 export function slideText(value) {
   if (value == null) return ''
@@ -27,6 +29,300 @@ function typeBlock(out, {x,y,w,h,copy,font,size,weight=500,color,lh=1.15,id,alig
 }
 function rule(out,x,y,w,h,fill) {
   out.push({tipe:'kotak',nama:'Garis editorial',x:Math.round(x),y:Math.round(y),w:Math.round(w),h,fill,dekoratif:true})
+}
+
+// Reserve real copy space before drawing the artwork. A long headline can
+// borrow space from the art, never from the subhead or the attribution.
+export function projectOpening(out,sl,ctx,dir,seed) {
+  const {W,H,mx,my,cw,pfx,fonts:f,palette:p,inkAccent:ink,judul,subtitle,author,date,logoSrc}=ctx
+  const heading=slideText(sl.heading||judul), sub=slideText(sl.body||subtitle)
+  if (!heading) return false
+  const meta=[sl.author||author,sl.date||date].filter(Boolean).join('   /   ')
+  const plain=dir.motif==='none', bottom=!plain && dir.placement==='base'
+  const left=dir.placement==='left', gap=Math.round(cw*.042)
+  const candidates=(plain?[0]:[.36,.42,.48]).map(share=>{
+    const layers=[]
+    const side=Math.min(Math.round(cw*share),H-my)
+    const w=bottom||plain?cw:cw-side-gap
+    const x=left&&!bottom&&!plain?mx+side+gap:mx
+    const edge=bottom?Math.floor(H*(1-share)):H-my
+    const eyebrowW=meta&&bottom?w*.58:w
+    const inset=logoSrc?88:0
+    if(sl.eyebrow)typeBlock(layers,{id:pfx+'_ey',copy:sl.eyebrow,x:x+inset,y:my+(logoSrc?8:0),w:eyebrowW-inset,h:54,font:f.mono,size:25,weight:700,color:ink})
+    if(meta)typeBlock(layers,{id:pfx+'_meta',copy:meta,x:bottom?x+w*.61:x,y:bottom?my:edge-52,
+      w:bottom?w*.39:w,h:52,font:f.mono,size:22,color:ink,align:bottom?'kanan':'kiri'})
+    const y=my+(logoSrc||sl.eyebrow||bottom&&meta?84:10), end=edge-(bottom?24:meta?88:12)
+    const stacked=!bottom || !sub
+    const titleW=stacked?w:Math.floor(w*.61)
+    const subH=stacked&&sub?Math.round((end-y)*.31):0
+    const titleH=end-y-subH
+    const size=Math.floor(H*(.134+dir.energy*.069))
+    typeBlock(layers,{id:pfx+'_t',copy:heading,x,y,w:titleW,h:titleH-16,font:f.display,size,weight:800,color:p.text,lh:1.04})
+    const title=layers.at(-1)
+    const height=layoutTeksServer({...title,w:titleW*.94}).h
+    const offset=Math.max(0,Math.floor((titleH-16-height)*.42))
+    title.y+=offset
+    if(sub)typeBlock(layers,{id:pfx+'_sub',copy:sub,x:stacked?x:x+titleW+gap,y:stacked?y+titleH+8:y+14,
+      w:stacked?Math.min(w,cw*.71):w-titleW-gap,h:stacked?subH-8:titleH-28,
+      font:f.body,size:bottom?38:40,color:p.text,lh:1.27})
+    const subSize=sub?layers.at(-1).ukuran:40
+    const fit=layers.every(e=>e.y+layoutTeksServer({...e,w:e.w*.94}).h<=edge+1)
+    const score=title.ukuran/size+Math.min(1,subSize/38)+share*(.8+dir.energy)
+    return {layers,side,edge,x,score:fit?score:-Infinity}
+  })
+  const winner=candidates.sort((a,b)=>b.score-a.score)[0]
+  if(!Number.isFinite(winner.score))return false
+  const {side,edge}=winner
+  if(logoSrc)out.push({id:pfx+'_logo',tipe:'gambar',nama:'Logo',x:winner.x,y:my,w:64,h:64,src:logoSrc,fit:'contain'})
+  if(!plain){
+    const wide=bottom && ['wave','terrain'].includes(dir.motif)
+    const size=bottom?H-edge:side
+    const rect=wide?{x:0,y:edge,w:W,h:size}:{
+      x:bottom?(W-size)/2:left?mx:W-mx-size,y:bottom?edge:(H-size)/2,w:size,h:size}
+    const art=readSketch(sl.sketches?.[0],heading+' '+sub)
+    if(art)drawSubject(out,rect,p,art)
+    else projectMark(out,rect,p,dir,seed)
+  }
+  out.push(...winner.layers)
+  return true
+}
+
+// Do not force generic icons on unmatched points, numerical data or dense copy.
+// Both arrangements reserve non-overlapping slots for the images and the text.
+export function illustratedPage(out,sl,ctx,items,dir,previous) {
+  if(!sl.heading || dir.motif==='none' || sl.illustration===false ||
+      items.length<2 || items.length>4 || items.some(v=>!v.title || v.status || v.highlight))return null
+  const drawings=items.map((item,i)=>subjectDrawing(item.title+' '+(item.detail||''),sl.sketches?.[i]))
+  if(drawings.some(d=>!d) || new Set(drawings.map(d=>d.subject)).size!==items.length)return null
+  const {mx,my,cw,H,pfx,fonts:f,palette:p,inkAccent:ink}=ctx
+  const top=my+14, end=H-my-78, h=end-top, gap=Math.round(cw*.038)
+  const rows=dir.placement!=='base' && dir.energy<.55 && items.length<=3
+  const mode=rows?'illustrated-list':'illustrated-columns'
+  if(previous===mode && !drawings.some(d=>d.layers))return null
+  const layers=[]
+  const right=rows && dir.placement==='right'
+  const titleW=rows?cw*.36:sl.body?cw*.59:cw
+  const tx=right?mx+cw-titleW:mx
+  const ty=top+(sl.eyebrow?57:0)
+  const headlineH=rows?h*.49:h*.27-(ty-top)
+  typeBlock(layers,{x:tx,y:top,w:titleW,h:44,copy:sl.eyebrow,font:f.mono,size:23,weight:700,color:ink})
+  typeBlock(layers,{id:pfx+'_hd',x:tx,y:ty,w:titleW,h:headlineH,copy:sl.heading,
+    font:f.display,size:rows?84:79,weight:800,color:p.text,lh:1.05})
+  typeBlock(layers,{x:rows?tx:mx+titleW+gap,y:rows?ty+headlineH+32:ty,w:rows?titleW:cw-titleW-gap,
+    h:rows?h*.30:headlineH,copy:sl.body,font:f.body,size:32,color:p.muted,lh:1.27})
+  const start=rows?top:top+h*.28
+  const step=rows?h/items.length:(cw+gap)/items.length
+  const itemH=rows?step:end-start, itemW=rows?cw-titleW-gap:step-gap
+  const size=Math.min(itemW*.86,itemH*(rows ? .86 : .51))
+  for (const [i,item] of items.entries()){
+    const x=rows?(right?mx:mx+titleW+gap):mx+step*i, y=rows?top+step*i:start
+    const art={x:rows?x:x+(itemW-size)/2,y:rows?y+(step-size)/2:y,w:size,h:size}
+    drawSubject(layers,art,p,drawings[i])
+    const base=rows?y:y+size+22, startX=rows?x+size+28:x
+    const width=rows?itemW-size-28:itemW, remaining=itemH-(base-y)
+    rule(layers,startX,base,width,i?2:5,i?p.rule:ink)
+    const labelW=Math.min(64,width*.16)
+    typeBlock(layers,{x:startX,y:base+22,w:labelW,h:remaining*.3,copy:item.badge||String(i+1).padStart(2,'0'),
+      font:f.mono,size:23,weight:700,color:ink})
+    const headingHeight=remaining*(item.detail ? .34 : .72)
+    typeBlock(layers,{x:startX+labelW,y:base+13,w:width-labelW,h:headingHeight,copy:item.title,
+      font:f.display,size:47,weight:700,color:p.text,lh:1.06})
+    layers.at(-1).slotHeight=Math.floor(headingHeight)
+    typeBlock(layers,{x:startX+labelW,y:base+remaining*.39+13,w:width-labelW,h:remaining*.56-12,copy:item.detail,
+      font:f.body,size:29,color:p.muted,lh:1.18})
+    if(item.detail)layers.at(-1).slotHeight=Math.floor(remaining*.56-12)
+  }
+  if(layers.some(e=>e.tipe==='teks' && (e.ukuran<21 || e.y+layoutTeksServer({...e,w:e.w*.94}).h>end+1)))return null
+  out.push(...layers)
+  return mode
+}
+
+// Spread short arguments across a baseline. Longer explanations stay in a
+// reading column. Alternate when the same argument structure recurs.
+export function projectSpread(out,sl,ctx,items,dir,seed,previous) {
+  if(!sl.heading || items.length<2 || items.length>4 || items.some(v=>v.status || !v.title))return null
+  const {mx,my,cw,H,pfx,fonts:f,palette:p,inkAccent:ink}=ctx
+  const y=my+24, bottom=H-my-76, h=bottom-y, gap=Math.floor(cw*.029)
+  const horizontal=dir.placement==='base' || dir.energy>.58
+  const layouts=['columns','margin'].map(name=>{
+    const layers=[], cols=name==='columns'
+    const left=dir.placement!=='right'
+    const titleW=cols?(sl.body?cw*.57:cw):cw*.39
+    const tx=cols||left?mx:mx+cw-titleW
+    const headY=y+(sl.eyebrow?69:8)
+    const rowY=cols?y+h*.47:y
+    const slot=cols?(cw+gap)/items.length:cw-titleW-gap*2
+    const rowH=cols?bottom-rowY:h/items.length
+    typeBlock(layers,{copy:sl.eyebrow,x:tx,y,w:titleW,h:53,font:f.mono,size:22,color:ink,weight:700})
+    typeBlock(layers,{id:pfx+'_hd',copy:sl.heading,x:tx,y:headY,w:titleW,h:y+.43*h-headY,
+      font:f.display,size:cols?105:80,color:p.text,weight:800,lh:1.06})
+    typeBlock(layers,{copy:sl.body,x:cols?mx+titleW+gap:tx,y:cols?headY:y+h*.49,
+      w:cols?cw-titleW-gap:titleW,h:cols ? .31*h : h*.45,font:f.body,size:31,color:p.muted,lh:1.25})
+    const titles=[]
+    for(const [i,item] of items.entries()){
+      const x=cols?mx+i*slot:left?mx+titleW+gap*2:mx
+      const yy=rowY+(cols?0:i*rowH), w=cols?slot-gap:slot
+      const markerH=cols?Math.floor(rowH*.29):0, indent=cols?0:Math.floor(w*.115)
+      const labelH=item.detail?(rowH-markerH)*.36:rowH-markerH-35
+      rule(layers,x,yy,w,i?2:5,i?p.rule:ink)
+      typeBlock(layers,{x,y:yy+18,w:cols?w:indent-10,h:markerH||rowH*.48,copy:item.badge||String(i+1).padStart(2,'0'),
+        font:cols?f.display:f.mono,size:cols?92:27,weight:700,color:ink,lh:1.02})
+      typeBlock(layers,{x:x+indent,y:yy+markerH+20,w:w-indent,h:labelH,copy:item.title,font:f.display,
+        size:cols?50:45,weight:700,color:p.text,lh:1.08})
+      titles.push(layers.at(-1).ukuran)
+      typeBlock(layers,{x:x+indent,y:yy+markerH+labelH+29,w:w-indent,h:rowH-markerH-labelH-40,copy:item.detail,
+        font:f.body,size:31,color:p.muted,lh:1.24})
+    }
+    const content=layers.filter(e=>e.tipe==='teks')
+    const fit=content.every(e=>{
+      const m=layoutTeksServer({...e,w:e.w*.94})
+      return m.lw<=e.w && e.ukuran>=21 && e.y+m.h<=bottom+2
+    })
+    const score=Math.min(...titles)+(horizontal===cols?8:0)-(name===previous?19:0)
+    if(!cols&&!sl.body&&dir.motif!=='none') {
+      const size=Math.min(h*.39,titleW)
+      projectMark(layers,{x:tx,y:bottom-size,w:size,h:size},p,dir,seed,true)
+    }
+    return {layers,score:fit?score:-Infinity,name}
+  })
+  const best=layouts.sort((a,b)=>b.score-a.score)[0]
+  if(!Number.isFinite(best.score))return null
+  out.push(...best.layers)
+  return best.name
+}
+
+// Allocate the plot around its takeaway without rescaling or synthesizing data.
+// Dense labels and multi-series plots keep the standard full-width layout.
+export function projectChart(out,sl,ctx,dir) {
+  const {mx,my,cw,H,pfx,fonts:f,palette:p,inkAccent:ink}=ctx
+  const data=sl.chart?.data
+  if(!sl.heading || sl.bullets?.length || sl.chart?.series || !Array.isArray(data) ||
+      data.length<2 || data.length>6 || data.some(v=>String(v.label).length>18))return null
+  const top=my+38, bottom=H-my-88, height=bottom-top
+  const stacked=dir.placement==='base'
+  const gap=Math.round(cw*.055), plotW=stacked?cw:Math.round(cw*.57)
+  if(plotW<820)return null
+  const contentW=stacked ? (sl.body?cw*.655:cw) : cw-plotW-gap
+  const x=dir.placement==='left'?mx+plotW+gap:mx
+  // Move a trailing parenthetical onto its own scale line only for the
+  // narrow layout. The entire label remains visible and editable.
+  const label=!stacked && String(sl.heading).match(/^(.+?)\s+\(((?:orang|pengunjung|persen|unit|kg|buah|pesanan|rupiah|juta|ribu|miliar|idr|usd|users|people|orders|units|percent)\b[^()]{0,25})\)$/i)
+  const eyebrow=[sl.eyebrow,label?.[2]].filter(Boolean).join('  /  ')
+  const y=top+(eyebrow?60:0)
+  const h=stacked?Math.min(height*.32,262):sl.body?height*.48:height*.69
+  const copy=[]
+  typeBlock(copy,{copy:eyebrow,x,y:top,w:contentW,h:47,font:f.mono,size:22,weight:700,color:ink})
+  typeBlock(copy,{id:pfx+'_hd',copy:label?.[1]||sl.heading,x,y,w:contentW,h,font:f.display,
+    size:stacked?69:76,weight:800,color:p.text,lh:1.09})
+  const title=copy.at(-1)
+  // Keep a trailing unit with a word of context on narrow side headings.
+  while(title.ukuran>=44){
+    const lines=layoutTeksServer({...title,w:title.w*.94}).lines
+    if(lines.length<=3 && !/^\([^()]+\)$/.test(lines.at(-1)))break
+    title.ukuran-=2
+  }
+  if(title.ukuran<44)return null
+  if(sl.body){
+    const bodyX=stacked?mx+contentW+gap:x
+    const bodyY=stacked?y:y+h+38
+    rule(copy,bodyX,bodyY,94,6,ink)
+    typeBlock(copy,{copy:sl.body,x:bodyX,y:bodyY+30,w:stacked?cw-contentW-gap:contentW,
+      h:stacked?h-30:bottom-bodyY-30,font:f.body,size:38,weight:600,color:p.text,lh:1.24})
+    if(copy.at(-1).ukuran<25)return null
+  }
+  const plotY=stacked?y+h+22:top
+  if(bottom-plotY<Math.max(325,data.length*80))return null
+  out.push(...copy)
+  return {x:dir.placement==='right'?mx+cw-plotW:mx,y:Math.round(plotY),w:plotW,h:Math.floor(bottom-plotY)}
+}
+
+export function projectClose(out,sl,ctx,dir,seed) {
+  const {mx,my,W,H,cw,fonts:f,pfx,palette:p,inkAccent:ink,judul}=ctx
+  const body=[sl.body,...(sl.bullets||[])].map(slideText).filter(Boolean).join(' · ')
+  const wide=dir.placement==='base' || dir.motif==='none'
+  const size=Math.round(Math.min(cw*.34,H*.65))
+  const x=wide?mx:mx+size+Math.round(cw*.078)
+  const w=mx+cw-x
+  const y=my+21, titleY=y+(sl.eyebrow?68:0)
+  const edge=wide && dir.motif!=='none'?Math.floor(H*.62):H-my-10
+  const paired=wide && body
+  const slot=edge-titleY
+  const titleW=paired?w*.56:w
+  const layers=[]
+  typeBlock(layers,{copy:sl.eyebrow,x,y,w,h:48,font:f.mono,size:22,color:ink,weight:700})
+  typeBlock(layers,{id:pfx+'_ch',copy:sl.heading||judul,x,y:titleY,w:titleW,h:slot*(paired||!body ? .92 : .62),
+    font:f.display,size:118,weight:800,color:p.text,lh:1.06})
+  if(body)typeBlock(layers,{id:pfx+'_cb',copy:body,x:paired?x+w*.61:x,y:paired?titleY+10:titleY+slot*.69,
+    w:paired?w*.39:w,h:slot*(paired ? .8 : .3),font:f.body,size:paired?34:37,color:p.text,lh:1.26})
+  if(layers.some(e=>e.ukuran<21 || e.y+layoutTeksServer({...e,w:e.w*.94}).h>edge+1))return false
+  const landscape=['wave','terrain'].includes(dir.motif)
+  const art=wide?(landscape?{x:0,y:edge,w:W,h:H-edge}:{x:(W-H+edge)/2,y:edge,w:H-edge,h:H-edge}):
+    {x:mx,y:(H-size)/2,w:size,h:size}
+  const illustration=dir.motif!=='none' && readSketch(sl.sketches?.[0],slideText(sl.heading)+' '+body)
+  if(illustration)drawSubject(out,art,p,illustration)
+  else projectMark(out,art,p,dir,seed,true)
+  out.push(...layers)
+  return true
+}
+
+// Feature descriptions should read like a material study, not a KPI dashboard.
+// Reuse the original asset and keep each caption independent and editable.
+export function featureStudy(out,ctx,cards,photo,body) {
+  const {mx,cw,bodyTop:y,bodyH:h,palette:p,fonts:f,inkAccent}=ctx
+  const imageW=Math.floor(cw*.39)
+  const x=mx+imageW+56, w=cw-imageW-56
+  const step=Math.floor((h-(body?102:8))/cards.length)
+  out.push({tipe:'gambar',nama:'Detail material',x:mx,y,w:imageW,h:h-12,
+    src:photo.imageSrc,fit:'cover',dekoratif:true,
+    photo:{aspect:photo.imageAspect,x:photo.imageFocus?.x??.5,y:photo.imageFocus?.y??.5,zoom:1.13}})
+  cards.forEach((card,i)=>{
+    const top=y+i*step, head=card.value||card.title||card.label
+    const detail=[card.value && (card.title||card.label),card.detail||card.body].filter(Boolean).join(' · ')
+    rule(out,x,top,w,i?2:5,i?p.rule:p.accent)
+    typeBlock(out,{x,y:top+23,w:70,h:46,copy:String(i+1).padStart(2,'0'),font:f.mono,size:25,color:inkAccent,weight:700})
+    typeBlock(out,{x:x+78,y:top+15,w:w-78,h:step*.38,copy:head,font:f.display,size:42,color:p.text,weight:700})
+    typeBlock(out,{x:x+78,y:top+step*.44,w:w-78,h:step*.49,copy:detail,font:f.body,size:27,color:p.muted})
+  })
+  if(body)typeBlock(out,{x,y:y+h-89,w,h:78,copy:body,font:f.body,size:26,color:p.text})
+}
+
+// Retain whole cells. Measure the tallest wrapped label in each row before
+// allocating vertical padding so a long note does not run into the footer.
+export function fitTableRows(table,available) {
+  const rows=table.anak.filter(r=>r.tata?.arah==='baris' && r.anak?.length)
+  if (!rows.length) return
+  const budget=available-(rows.length-1)*table.tata.jarak
+  for (let size=32; size>=18; size--) {
+    const height=rows.reduce((sum,row)=>sum+Math.max(...row.anak.map(cell=>
+      layoutTeksServer({...cell,w:cell.w*.92,ukuran:Math.min(size,cell.ukuran)}).h)),0)
+    const pad=Math.min(rows[0].tata.padding[0],Math.floor((budget-height)/(2*rows.length)))
+    if (pad<8 && size>18) continue
+    if (pad<5) throw Error('Tabel terlalu padat. Bagi materi ke beberapa halaman.')
+    for(const row of rows){
+      row.tata.padding[0]=row.tata.padding[2]=pad
+      for (const cell of row.anak) cell.ukuran=Math.min(size,cell.ukuran)
+    }
+    return
+  }
+}
+
+// Use the right edge for the event details when no photographic closing was
+// requested. Dates stay as complete, searchable strings in the exported deck.
+export function schedulePanel(out,ctx,x,width,details,paperInk) {
+  const {fonts:f,H,palette:p,pfx}=ctx
+  const inset=Math.floor(width*.08), w=width-2*inset
+  out.push({tipe:'kotak',nama:'Jadwal',x,y:0,w:width,h:H,fill:p.accent,dekoratif:true})
+  const start=H*.15
+  const step=H*.42/(details.length-1)
+  rule(out,x+inset,start,w,4,paperInk)
+  typeBlock(out,{id:pfx+'_date',x:x+inset,y:start+30,w,h:H*.32,copy:details[0],font:f.display,
+    size:Math.min(118,width*.19),weight:800,color:paperInk,lh:1.02})
+  for (const [i,copy] of details.slice(1).entries()) {
+    const top=H*.53+i*step
+    rule(out,x+inset,top,w,2,paperInk)
+    typeBlock(out,{id:pfx+'_detail'+i,x:x+inset,y:top+18,w,h:step-32,copy,font:f.body,
+      size:i?34:42,weight:i?500:700,color:paperInk})
+  }
 }
 
 // Lead with the argument on the left. Address, schedule, scope and action items

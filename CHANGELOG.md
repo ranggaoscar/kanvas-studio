@@ -3,6 +3,14 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.13.0]
+
+- Compose slides around the subject, audience and reference. Combine editable motifs, title placement, typography, palette and visual rhythm across the deck.
+- Draw illustrations for individual agenda items and accept bounded shape sketches tied to the visible copy. Export the artwork as editable PowerPoint shapes.
+- Apply the selected Brand Kit to captions, charts and artwork. Compare layout alternatives and verify suggested text repairs against a fresh render.
+- Preserve event details and long table cells, favor crops that keep people in frame, and measure contrast through transparent outlines.
+- Keep embedded documents scoped to the current tab and ignore stale file reads.
+
 ## [0.12.0]
 
 - Compare three editable photo covers, switch composition without regenerating an image, and adjust focus and zoom. Reuse the same asset for a detail on the closing slide.

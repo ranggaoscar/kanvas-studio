@@ -404,11 +404,12 @@ const ALAT = [
       subtitle: { type: 'string' }, author: { type: 'string' }, date: { type: 'string' },
       style: { type: 'string' }, gaya: { type: 'string' }, tema: { type: 'string' },
       accent: { type: 'string' },
+      deckStyle: { type: 'object', description: '{bg,text,accent,italic,sans}' },
       brand: { type: 'string', description: '"none" skips default' },
       ukuran: { type: 'string', enum: ['slide', 'slide-16x9', 'slide-4x3'] },
       data: { type: 'object', description: '{headers,rows} instead of slides' },
       imageSrc: { type: 'string' },
-      slides: { type: 'array', items: { type: 'object' }, description: '{type:cover|agenda|narrative|divider|split|bento|stats|chart|table|timeline|quote|closing,heading?,body?,bullets?,cards?,metrics?,chart?,table?,nodes?,notes?}' }
+      slides: { type: 'array', items: { type: 'object' }, description: '{type,heading?,body?,bullets?,cards?,metrics?,chart?,table?,nodes?,notes?}' }
     } },
     run: async a => {
       const brand = a.brand === 'none' ? null : getBrand(a.brand || undefined)

@@ -79,6 +79,40 @@ test('A requested price and time change updates anchors without approving unrela
   assert.ok(checkBrief(terapkanOps(doc,[{op:'hapus',id:'t2'}],{editInstruction}).doc).length)
 })
 
+test('Explicit event revisions move the full date and leave an unrequested time change flagged',()=>{
+  const input=docWithText('20 Februari 2027 · 09.00–12.00 WIB · @anyam.contoh')
+  input.meta={brief:{facts:['20 Februari 2027','09.00–12.00 WIB','@anyam.contoh']}}
+  const changes=[{op:'ubah',id:'t0',set:{teks:'27 Februari 2027 · 09:00–12:00 WIB · @anyam.contoh'}}]
+  const {doc}=terapkanOps(input,changes,{editInstruction:'Pindahkan ke 27 Februari 2027.'})
+  assert.equal(doc.meta.brief.facts[0],'27 Februari 2027')
+  assert.deepEqual(checkBrief(doc),[])
+  doc.artboards[0].elemen[0].teks='27 Februari 2027 · 08:00–12:00 WIB · @anyam.contoh'
+  assert.match(checkBrief(doc).join(' '),/09.00/)
+})
+
+test('A long sponsor table retains whole cells in the editable PowerPoint',()=>{
+  const facts=['Jenis dan jumlah perlengkapan untuk kelas berkapasitas 24 kursi.',
+    'Kanal dan jadwal publikasi sebelum tenggat pendaftaran 10 Maret 2027.']
+  const {doc}=buildPresentationDoc({judul:'Senja Mitra',slides:[{type:'table',heading:'Pilihan mitra',table:{
+    columns:['Pilihan','Kebutuhan','Tindak lanjut'],rows:[['Alat','Sediakan tinta',facts[0]],['Promosi','Sebarkan informasi',facts[1]]]}}]})
+  const xml=xmlOf(doc).join(' ')
+  for(const fact of facts) {
+    assert.ok(words(doc.artboards[0]).includes(fact))
+    assert.ok(xml.includes(fact.split(' ').at(-2)))
+  }
+  assert.deepEqual(fastQa(doc).masalah,[])
+})
+
+test('Closing schedule uses distinct editable elements and keeps all event details in the presentation',()=>{
+  const fields=['13 Maret 2027','13.00–16.00 WIB','Ruang Anyam, Bandung']
+  const {doc}=buildPresentationDoc({judul:'Senja Mitra',slides:[{type:'closing',heading:'Dukung kelas Cetak Senja',
+    body:'Pilih bentuk dukungan.',contact:fields.join(' · ')}]})
+  const board=doc.artboards[0]
+  for(const value of fields)assert.ok(board.elemen.some(e=>e.tipe==='teks' && e.teks===value))
+  assert.ok(!board.elemen.some(e=>e.nama==='Closing section mark'))
+  assert.deepEqual(fastQa(doc).masalah,[])
+})
+
 test('Chart labels keep scale and sign in both bar directions, and zero has no area',()=>{
   assert.equal(formatChartValue(208,'Rp jt'),'Rp208 jt')
   assert.equal(formatChartValue(208000000,'Rp'),'Rp208.000.000')

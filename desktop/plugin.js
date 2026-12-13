@@ -1188,14 +1188,19 @@ function normalisasi(d) {
   for (const ab of d.artboards) ab.elemen = urutPohon(ab.elemen)
   return d
 }
+let openSequence = 0
 async function buka(path) {
+  const request = ++openSequence
   const r = await S.ctx.files.readText(S.folder.id, path)
+  if (request !== openSequence) return
   const gagalBuka = pesan => { S.status = pesan; if (!S.doc) S.fase = 'pilih-file'; S.ctx.storage.remove('file'); host.notify({ kind: 'info', message: pesan }); emit() }
   if (!r.ok) return gagalBuka('Could not open ' + path + ': ' + (r.message || r.error))
   let d; try { d = normalisasi(JSON.parse(r.text)) } catch (e) { return gagalBuka('Design file is damaged (' + path + '): ' + e.message) }
+  const mtime = r.mtimeMs || (await S.ctx.files.stat(S.folder.id, path)).mtimeMs || 0
+  if (request !== openSequence) return
   selesaiBot()
   Object.assign(S, { doc: d, file: path, sel: [], patchArea: null, ab: d.artboards[0]?.id || null, undo: [], redo: [], dirty: false, edit: null, fase: 'siap', revision: null })
-  S.lastMtime = r.mtimeMs || (await S.ctx.files.stat(S.folder.id, path)).mtimeMs || 0
+  S.lastMtime = mtime
   S.ctx.storage.set('file', path)
   emit(); setTimeout(() => fitSemua(), 30); tulisAktif()
 }
@@ -1244,7 +1249,7 @@ async function cekAgen() {
   if (sibuk !== !!S.agenSibuk) { S.agenSibuk = sibuk; emit() }
   bukaOtomatisBilaPerlu()
   // agent mengerjakan desain lain → kanvas ikut pindah (sekali per desain, kalau "Ikuti agent" aktif & tak ada editan tertunda)
-  if (sibuk && a.file && a.file !== S.file && a.file !== _agenFile && S.ikuti && !S.dirty && !S.saving) {
+  if (!S.ctx.hostOwnsNavigation && sibuk && a.file && a.file !== S.file && a.file !== _agenFile && S.ikuti && !S.dirty && !S.saving) {
     _agenFile = a.file
     if (!S.files.includes(a.file)) await muatDaftar()
     if (S.files.includes(a.file)) { await buka(a.file); host.notify({ kind: 'info', message: 'Kanvas Studio: following your agent → ' + a.file }) }
@@ -1257,7 +1262,7 @@ async function pantau() {
   if (S.folder && ++_tick % 3 === 0) {   // file baru dari agent → langsung dibuka (kalau "Ikuti agent" aktif)
     const lama = new Set(S.files); await muatDaftar()
     const baru = S.files.filter(f => !lama.has(f))
-    if (baru.length && S.ikuti && !S.dirty && !S.saving) {
+    if (!S.ctx.hostOwnsNavigation && baru.length && S.ikuti && !S.dirty && !S.saving) {
       await buka(baru.at(-1))
       host.notify({ kind: 'info', message: 'Kanvas Studio: your agent created ' + baru.at(-1) })
       return
@@ -2004,6 +2009,9 @@ async function gambarAb(ab, skala, samples = null) {
     const el = resolveElementTokens(rawEl, tokens)
     const w = el.w || 100, hh = tinggi(el, tokens)
     g.save(); g.globalAlpha = el.opacity ?? 1
+    // Canvas silently retains the previous paint on invalid CSS such as SVG
+    // "none". An outline must not repaint a coloured panel with the page fill.
+    g.fillStyle = 'transparent'
     if (el.rotasi) { g.translate(el.x + w / 2, el.y + hh / 2); g.rotate(el.rotasi * Math.PI / 180); g.translate(-(el.x + w / 2), -(el.y + hh / 2)) }
     if (el.tipe === 'kotak' || el.tipe === 'elips' || el.tipe === 'grup') {
       if (el.bayangan) { g.shadowColor = 'rgba(16,22,52,.28)'; g.shadowBlur = 48; g.shadowOffsetY = 18 }
@@ -2680,6 +2688,7 @@ function monetaryLabels(pages) {
 
 function checkCopy(doc, brief = {}) {
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/(\d):(?=\d{2}\b)/g,'$1.').replace(/(\d)\s*[-–—]\s*(?=\d)/g,'$1–')
     .replace(/\s+/g, ' ').trim()
     .replace(/\brp\.?\s*(?=\d)/g, 'rp')
     .replace(/(\d)\s+(?=%|juta\b|ribu\b|miliar\b|unit\b|km\b)/g, '$1')
@@ -2772,7 +2781,7 @@ function hitungQaCepat(doc, samples = null) {
           continue
         }
         const pb = box(prev)
-        if ((prev.tipe === 'kotak' || prev.tipe === 'elips' || prev.tipe === 'grup') && prev.fill && (prev.opacity ?? 1) >= 0.6 && pb[0] <= cx && cx <= pb[2] && pb[1] <= cy && cy <= pb[3]) bg = typeof prev.fill === 'string' ? prev.fill : prev.fill.warna?.[0] || bg
+        if ((prev.tipe === 'kotak' || prev.tipe === 'elips' || prev.tipe === 'grup') && prev.fill && !/^(none|transparent|initial)$/i.test(prev.fill) && (prev.opacity ?? 1) >= 0.6 && pb[0] <= cx && cx <= pb[2] && pb[1] <= cy && cy <= pb[3]) bg = typeof prev.fill === 'string' ? prev.fill : prev.fill.warna?.[0] || bg
       }
       const k = samples?.get(ab.id+'\0'+el.id)?.ratio ?? kontrasUI(el.warna || '#101634', bg)
       if (k < (uk >= 36 ? 2.6 : 3.5)) masalah.push(`${nm} ${el.id}: low contrast (${k.toFixed(1)}:1).`)
@@ -4503,6 +4512,7 @@ function PilihSampulFoto({doc}) {
     ubah(d=>{
       d.artboards[0]=selected.board
       d.meta.coverReview.layout=active
+      if (Array.isArray(d.meta.direction?.compositions)) d.meta.direction.compositions[0]=active
       S.ab=ab.id
       S.sel=[]
     })
@@ -4555,7 +4565,7 @@ function Atas({ diPane } = {}) {
   const qa = hitungQaCepat(S.doc,useQaSamples(S.doc)), br = brandAktif()
   qa.briefIssues = checkBrief(S.doc)
   const qaCls = qa.masalah.length || qa.skor < 65 ? 'err' : qa.skor < 85 || qa.briefIssues.length ? 'warn' : 'ok'
-  return h('header', { className: 'kv-top' },
+  return h('header', { className: 'kv-top', 'data-canvas-file': S.file || '' },
     h('div', { className: 'kv-brand' }, h(Logo), h('span', null, 'Kanvas Studio')),
     h('select', { className: 'kv-file', value: S.file || '', onChange: e => buka(e.target.value) }, S.files.map(f => h('option', { key: f, value: f }, f.replace(/\.kanvas\.json$/i, '')))),
     h('button', { className: 'kv-ib', title: 'Home', onClick: () => { S.fase = 'pilih-file'; emit() } }, '＋'),

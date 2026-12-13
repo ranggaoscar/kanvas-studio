@@ -33,13 +33,14 @@ for (const path of ['app/index.html', 'app/render.html', 'app/dist/kanvas.js', '
   'app/dist/logo.svg', 'app/dist/template.json', 'desktop/plugin.js', 'plugin.json', 'mcp.json',
   'skills/kanvas-studio/SKILL.md', 'server/reference.js', 'server/product.js', 'server/revision.js',
   'server/brief-check.js', 'server/deck-art.js', 'server/deck-layout.js', 'server/chart-label.js', 'server/brief-revision.js',
-  'server/photo-composition.js', 'server/photo-frame.js']) {
+  'server/photo-composition.js', 'server/photo-frame.js', 'server/deck-direction.js',
+  'server/deck-proof.js', 'server/project-art.js', 'server/slide-art.js']) {
   assert.ok(files.has(path), 'Missing npm file: ' + path)
 }
 const SMOKE = `
   import assert from 'node:assert/strict'
   import { buildCampaignKit } from 'kanvas-studio/server/campaign-kit.js'
-  import { buildPresentationDoc, coverVariant } from 'kanvas-studio/server/presentation.js'
+  import { buildPresentationDoc, coverVariant, projectDirection, proposeRepairs } from 'kanvas-studio/server/presentation.js'
   import { exportDocToPptx } from 'kanvas-studio/server/pptx.js'
   import { readZip } from 'kanvas-studio/server/zip.js'
   const doc = buildCampaignKit({ prompt: 'Kanvas\\nKelas desain\\nCTA: Daftar' })
@@ -52,6 +53,12 @@ const SMOKE = `
   ] }).doc
   assert.equal(deck.meta.coverReview.candidates.length, 3)
   assert.ok(coverVariant(deck.artboards[0],deck.meta.coverReview,'panorama'))
+  const illustrated = buildPresentationDoc({judul:'Festival Sela',
+    deckStyle:{direction:projectDirection('Festival musik dengan gelombang')},
+    slides:[{type:'agenda',heading:'Kegiatan pilihan',bullets:['Dengarkan gitar','Tukar bibit']}]
+  }).doc
+  assert.ok(illustrated.artboards[0].elemen.some(e=>e.nama==='Badan gitar'))
+  assert.equal(proposeRepairs(illustrated.artboards,[]),null)
   const copy = deck.artboards.flatMap(ab => ab.elemen.map(e=>e.teks)).join(' ')
   for(const value of ['Bandung','Prioritas cabang','Simpang Lima'])assert.ok(copy.includes(value))
   assert.ok(!copy.includes('[object Object]'))

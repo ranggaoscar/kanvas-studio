@@ -48,6 +48,15 @@ async function run(){
   const other={...ab,id:'b',elemen:[label]}
   await engine.sampleArtboard(other,samples)
   verify(samples.get('a\0label').ratio>10,'Expected high contrast over photo')
+  const panel={...ab,id:'harvest',bg:'#F6C65E',elemen:[
+    {id:'callout',tipe:'kotak',x:20,y:60,w:720,h:220,fill:'#23472C'},
+    {id:'frame',tipe:'kotak',x:25,y:65,w:710,h:210,fill:'none',garis:{warna:'#F6C65E',tebal:2}},
+    {...label,id:'share',warna:'#F6C65E',teks:'42%'},
+    {...label,id:'note',warna:'#FFE3A1',y:175,teks:'Tomat paling banyak dipanen'}
+  ]}
+  await engine.sampleArtboard(panel,samples)
+  verify(Math.abs(samples.get('harvest\0share').ratio-6.55)<.05,'Frame erased the panel')
+  verify(Math.abs(samples.get('harvest\0note').ratio-8.34)<.05,'Wrong foreground sample')
   verify(samples.get('b\0label').ratio===1,'Same text ID on a white page needs its own sample')
   const bad=structuredClone(seed)
   bad.artboards[0].elemen.push({...label,id:'overlap',teks:'Q2',warna:'#101634'})

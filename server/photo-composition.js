@@ -11,6 +11,7 @@ export function composePhotoCover(sl,ctx) {
   const image={aspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.5}
   const edge=Math.round(W*(aspect>1.25 ? .395 : .49))
   const gutter=Math.ceil(cw*.036)
+  const protectHeight = sl.protectSubject === true
   const layouts=[
     {name:'split', frame:[edge,0,W-edge,H], copy:[mx,my,edge-mx-gutter,H-2*my]},
     {name:'folio', frame:[mx,my,Math.round(cw*.54),H-2*my],copy:[mx+Math.round(cw*.54)+gutter,my,cw-Math.round(cw*.54)-gutter,H-2*my]},
@@ -58,13 +59,16 @@ export function composePhotoCover(sl,ctx) {
     const fit=Math.min(1,main.ukuran/95,desc?desc.ukuran/31:1)
     const preference=layout.name===sl.photoLayout ? 22:0
     const rhythm=wide&&aspect>=1.9 ? 12 : layout.name==='split'?4:layout.name==='folio'&&aspect<.9?10:0
-    const score=45*retained+42*fit+13*(w*h/(W*H))+rhythm+preference
-    return {name:layout.name,els,retained:Math.round(100*retained),score:Math.round(score),headline:main.ukuran}
+    // A high score for text alone cannot compensate for losing a person's head.
+    // Rank by vertical loss, even when the planner suggested a wide strip.
+    const cropRisk=protectHeight ? Math.round(100*(1-h/rect.height)) : 0
+    const score=45*retained+42*fit+13*(w*h/(W*H))+rhythm+preference - cropRisk*2
+    return {name:layout.name,els,retained:Math.round(100*retained),score:Math.round(score),headline:main.ukuran,cropRisk}
   })
   candidates.sort((a,b)=>b.score-a.score)
   const chosen=candidates[0]
-  return {elements:chosen.els,layout:chosen.name,options:candidates.map(({name,score,retained,headline,els})=>({
-    name,score,retained,headline,
+  return {elements:chosen.els,layout:chosen.name,options:candidates.map(({name,score,retained,headline,els,cropRisk})=>({
+    name,score,retained,headline,...(protectHeight ? {cropRisk} : {}),
     boxes:els.map(({id,tipe,x,y,w,h,ukuran})=>({id,tipe,x,y,w,h,ukuran}))
   }))}
 }

@@ -5,6 +5,8 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, chmodSync, realpath
 import { join, dirname, extname, sep } from 'node:path'
 import { RUANG, jalur, tulisAtomik, tandaiAgen, aktif, bacaDesain } from './ruang.js'
 import { planInstant } from './instant.js'
+import { directionHint, projectDirection } from './deck-direction.js'
+import { sketchHint } from './slide-art.js'
 import { targetDariArgs } from './agen-visual.js'
 import { fastQa } from './fast-qa.js'
 import { createFromReference } from './reference.js'
@@ -404,6 +406,8 @@ async function callUpstreamCompletion({ cfg, messages, tools, signal, onThinking
 function buildSystemPrompt(quickGuide) {
   return [
     'You are the built-in local AI Design Agent inside Kanvas Studio.',
+    'For kanvas_presentation: '+directionHint('deckStyle.direction'),
+    sketchHint(),
     'You have direct access to all 23 kanvas_* design tools. Act decisively and visibly on the user\'s live canvas.',
     'Workflow rules:',
     '- Always inspect existing designs efficiently with kanvas_read { mode: "summary" } before editing.',
@@ -608,6 +612,12 @@ export async function handleChatStream(req, res, body = {}, studioHandle = null)
           toolResult = { content: [{ type: 'text', text: 'Invalid JSON arguments: ' + parseErr.message }], isError: true }
         } else {
           const callArgs = toolName === 'kanvas_edit' ? { ...parsedArgs, editInstruction:prompt } : parsedArgs
+          if (toolName === 'kanvas_presentation') {
+            const style=callArgs.deckStyle || {}
+            callArgs.deckStyle={...style,direction:projectDirection(prompt,{composition:style.direction},{
+              lockPalette:Boolean(callArgs.brand && callArgs.brand!=='none' || callArgs.tema && prompt.includes(callArgs.tema))
+            })}
+          }
           toolResult = await callKanvasTool(toolName, callArgs, { studio: studioHandle, silentOpen: true })
         }
 

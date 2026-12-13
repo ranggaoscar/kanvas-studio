@@ -1,5 +1,6 @@
 // Deterministic brief → existing design tools. No model, network or arbitrary file access.
 import { analyzeTabularData, readTabularFile, parseTabularNumber } from './xlsx.js'
+import { projectDirection } from './deck-direction.js'
 
 const clean = v => String(v ?? '').trim()
 const number = n => n.toLocaleString('id-ID', { maximumFractionDigits: 4 })
@@ -167,5 +168,9 @@ export function planInstant({ mode, prompt = '', image, paletteOnly, table, styl
       } else slides.push({ type: 'agenda', heading: judul, bullets: group })
     }
   }
-  return { tool: 'kanvas_presentation', args: { ...base, judul, slides } }
+  const direction=projectDirection(judul, null, {lockPalette:Boolean(base.style || brand && brand!=='none')})
+  // The first line is the title, so a topic like "Botani" still gets its
+  // dedicated illustration. Use the new motifs for unillustrated subjects.
+  direction.preferIllustration=true
+  return { tool: 'kanvas_presentation', args: { ...base, judul, slides, deckStyle:{direction} } }
 }

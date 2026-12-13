@@ -41,13 +41,16 @@ const direction = {
 export function industryDirection(domain,pages=1) {
   const [paper,ink,accent,opening,proof,ask]=direction[domain] || direction.editorial
   const roles=Array.from({length:pages},(_,i)=>i===0?opening:i===pages-1?ask:i===1?proof:
-    ['Explain the trade-off','Demonstrate the proposed application','Resolve the main constraint'][i-2])
+    ['Explain the trade-off','Demonstrate the proposed application','Resolve the main constraint',
+      'Compare the alternatives','Support the recommendation','Show the implementation sequence',
+      'Define a measurable outcome'][(i-2)%7])
   return {palette:{paper,ink,accent},visual:artNotes[domain] || 'Use an editorial visual anchored in the subject.',roles}
 }
 
-export function directImage(prompt,domain,{first=false,accent}={}) {
+export function directImage(prompt,domain,{first=false,accent,framed=false}={}) {
   const note=artNotes[domain]||'One editorial subject, practical lighting, coherent perspective.'
-  return [prompt,note,first?'Establish the setting in a wide composition.':'Use a close detail or process view from the same setting.',
+  const scene=framed?'Establish the setting within the requested framing.':'Establish the setting in a wide composition.'
+  return [prompt,note,first?scene:'Use a close detail or process view from the same setting.',
     /^#[a-f0-9]{6}$/i.test(accent)?'Use '+accent+' as a restrained color echo.':'',
     'Keep the key subject clear of crop edges. No text, logos or watermarks.'].filter(Boolean).join('\n')
 }

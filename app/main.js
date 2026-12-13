@@ -34,6 +34,8 @@ if (!INFO.ok || INFO.build !== __BUILD__) {
   throw new Error(pesan)
 }
 const kunci = k => 'kanvas:' + INFO.ruangKerja + ':' + k
+// The Cloud host owns navigation. A sibling tab must not change this frame's file.
+const storageFor = key => key === 'file' && window.KANVAS_TAB_FILES ? sessionStorage : localStorage
 
 // ruang kerja = folder 'data' bagi UI (sama seperti folder data plugin di Hermes)
 const files = {
@@ -47,14 +49,15 @@ const files = {
 }
 const ctx = {
   files,
+  hostOwnsNavigation: Boolean(window.KANVAS_EMBED),
   campaignCaption,
   reviseCampaign,
   pptxEntries: (doc, resolve) => pptxEntries(expandChartsInDoc(doc),resolve),
   documentAction: createDocumentAction(api),
   storage: {
-    get: (k, d) => { const v = localStorage.getItem(kunci(k)); return v == null ? d : JSON.parse(v) },
-    set: (k, v) => localStorage.setItem(kunci(k), JSON.stringify(v)),
-    remove: k => localStorage.removeItem(kunci(k))
+    get: (k, d) => { const v = storageFor(k).getItem(kunci(k)); return v == null ? d : JSON.parse(v) },
+    set: (k, v) => storageFor(k).setItem(kunci(k), JSON.stringify(v)),
+    remove: k => storageFor(k).removeItem(kunci(k))
   },
   os: {
     writeClipboard: async t => { try { await navigator.clipboard.writeText(t); return true } catch { return false } },

@@ -99,6 +99,52 @@ For a photo-led deck, give `kanvas_presentation` a cover slide with an existing 
 
 When composing directly with `buildPresentationDoc`, supply `imageAspect` as width divided by height. Optional `imageFocus` uses normalized `x` and `y` coordinates between 0 and 1. Reuse the same source on a closing slide with `detailCrop: true` to echo a different detail. Photo crops remain editable in PowerPoint. This local workflow uses your own assets and makes no image-provider request.
 
+### Art direction for presentations
+
+Describe the audience and the visual character in the same brief. Try *“Buat presentasi Festival Sela untuk perajin. Gunakan motif anyaman di kiri, sampul terang, dan judul serif.”* Then try *“Gunakan gelombang di bawah, sampul gelap, dan judul sans serif.”* The composer measures the available space for headings, details and charts before placing the artwork. It keeps long labels and multi-series charts in the standard layout.
+
+With `kanvas_presentation` or `buildPresentationDoc`, pass a `deckStyle` like this one.
+
+```json
+{
+  "direction": {
+    "motif": "weave",
+    "placement": "left",
+    "typeface": "serif",
+    "tone": "light",
+    "energy": 0.35,
+    "paper": "#F7E8D5",
+    "ink": "#3A1B27",
+    "accent": "#BC3C22"
+  }
+}
+```
+
+Choose a motif from `wave`, `weave`, `bloom`, `terrain`, `fold` or `none`. Placement controls which part of the page holds the artwork (`left`, `right` or `base`). Use `sans` or `serif` for titles, `dark` or `light` for the opening and an energy between 0 and 1 for scale and rhythm. Supply a dark ink and light paper together. A pair with insufficient contrast falls back to the theme. The engine draws editable shapes locally and saves the chosen arrangements under `meta.direction`.
+
+### Editable illustrations and visual checks
+
+On an illustrated agenda, give each point a short title and a concrete detail. For example, *“Dengarkan gitar akustik”, “Coba menenun kain”, “Tukar bibit tanaman”* produce three different drawings. A text-only brief keeps the page typographic. If a point has no suitable drawing or the captions would be too small, the composer keeps the text layout.
+
+The planner can draw unfamiliar subjects in the same response. In a slide's optional `sketches` array, use a phrase from the visible copy as the subject. Keep the drawings in item order. Each uses 2–10 layers on a 100 × 100 grid. The four paint roles are `ink`, `paper`, `accent` and `tint`. The engine accepts only numeric geometry. Boxes and ovals take x, y, width and height. A polygon takes point pairs. A closed curve takes an initial point and one or more cubic segments.
+
+```json
+{
+  "type": "cover",
+  "heading": "Kelas layang-layang",
+  "sketches": [{
+    "subject": "layang-layang",
+    "layers": [
+      ["ink", "poly", 8, 35, 50, 4, 92, 35, 50, 86],
+      ["accent", "poly", 50, 4, 92, 35, 50, 86],
+      ["paper", "box", 19, 34, 62, 2]
+    ]
+  }]
+}
+```
+
+An active Brand Kit supplies colors and fonts across artwork, captions and charts. Local contrast checks respect locked layers. A host using the render review can compare page arrangements and verify proposed ink or type size corrections with a second local render. Neither step needs an image generator.
+
 ### Kampanye
 
 Choose **Kampanye** on the home screen for a free, local campaign template. Supply a short title, a key message, optional details and a closing line that starts with **CTA:**. Attach one optional PNG/JPEG product photo (up to 8 MiB). Example:

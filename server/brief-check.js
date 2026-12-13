@@ -37,6 +37,7 @@ function monetaryLabels(pages) {
 
 export function checkCopy(doc, brief = {}) {
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/(\d):(?=\d{2}\b)/g,'$1.').replace(/(\d)\s*[-–—]\s*(?=\d)/g,'$1–')
     .replace(/\s+/g, ' ').trim()
     .replace(/\brp\.?\s*(?=\d)/g, 'rp')
     .replace(/(\d)\s+(?=%|juta\b|ribu\b|miliar\b|unit\b|km\b)/g, '$1')

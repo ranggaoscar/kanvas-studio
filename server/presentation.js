@@ -4,7 +4,7 @@
 // Design Intelligence, Brand Kit, native Data Visualization, and editable PPTX/PDF export.
 import { PRESET, normalisasi } from './ops.js'
 import { buildArtDirection, scaleSystem, DOCUMENT_PRESETS, DIRECTIONS, DECK_THEMES, DECK_SHADOWS, themeForLens } from './design-intelligence.js'
-import { buildDataVizElement, tonalSeries } from './dataviz.js'
+import { buildDataVizElement, tonalSeries, ensureInkContrast } from './dataviz.js'
 import { resolveLayout, layoutTeksServer } from './layout.js'
 import { analyzeTabularData, parseTabularNumber } from './xlsx.js'
 import { TOKEN_PRESETS, mergeTokens } from './tokens.js'
@@ -12,8 +12,18 @@ import { printMark, printTheme, soundWaves } from './illustration.js'
 import { ART_PALETTES, subjectArt, artPlate } from './art-series.js'
 import { deckSubject, deckPlate } from './deck-art.js'
 import { composePhotoCover } from './photo-composition.js'
+import { normalizeDirection } from './deck-direction.js'
+import { projectMark } from './project-art.js'
+import { readSketch, drawSubject } from './slide-art.js'
+export { sketchHint, readSketch } from './slide-art.js'
+import { proofDeck } from './deck-proof.js'
+export { proposeRepairs, improvedProof } from './deck-proof.js'
+export { projectDirection, directionHint } from './deck-direction.js'
 export { coverVariant } from './photo-frame.js'
-import { slideText, narrativePage, statementPage, metricPage, sequencePage, printItems } from './deck-layout.js'
+import {
+  slideText, narrativePage, statementPage, metricPage, sequencePage, printItems,
+  featureStudy, fitTableRows, schedulePanel, projectOpening, projectSpread, projectChart, projectClose, illustratedPage
+} from './deck-layout.js'
 import { hasBrokenCopy } from './brief-check.js'
 
 export { analyzeTabularData }
@@ -788,6 +798,36 @@ function pagePalette(theme, dark) {
   return { bg, text, accent: theme.accent, surface: dark && theme.darkSurface || tint(bg, text, .055), muted: tint(text, bg, .25), rule: tint(bg, text, .22) }
 }
 
+// The planner always proposes a theme. A selected kit still owns the actual
+// colors, including the type, chart series and artwork used on body pages.
+function kitPalette(colors,theme) {
+  const bg=colors.background || theme.light
+  const ink=colors.text || colors.primary || contrastInk(bg)
+  const text=ensureInkContrast(ink,bg,4.7)
+  const surface=colors.surface || tint(bg,text,.055)
+  const accent=colors.accent || colors.primary || colors.secondary || theme.accent
+  return {bg,text,surface,accent,primary:colors.primary,secondary:colors.secondary,
+    muted:ensureInkContrast(colors.muted || tint(text,bg,.22),bg,4.5),
+    rule:tint(bg,text,.24),palette:colors.palette}
+}
+
+function directedPalette(style,base) {
+  const valid=c=>typeof c==='string' && /^#[0-9a-f]{6}$/i.test(c)
+  if (!valid(style?.bg) && !valid(style?.text)) return base
+  const bg=valid(style.bg) ? style.bg : contrastInk(style.text)
+  const text=ensureTextContrast(valid(style.text)?style.text:contrastInk(bg),bg,4.5)
+  return {...base,bg,text,surface:tint(bg,text,.065),rule:tint(bg,text,.25),muted:tint(text,bg,.2)}
+}
+
+function projectTheme(theme,dir) {
+  if(!dir?.ink || !dir.paper) return theme
+  const dark=relLum(hexRgb(dir.ink)), light=relLum(hexRgb(dir.paper))
+  // Reject inverted and low-contrast reference colors together. Keep the
+  // geometry even when the proposed colors need the original theme.
+  if ((light+.05)/(dark+.05)<6) return theme
+  return {...theme,dark:dir.ink,light:dir.paper,darkSurface:null,accent:dir.accent||theme.accent}
+}
+
 function editorialCard(accent, bg, radius, highlight = false) {
   return { fill: '#FFFFFF', radius, bayangan: true,
     garis: { tebal: highlight ? 2 : 1, warna: highlight ? tint('#FFFFFF', accent, .42) : tint('#FFFFFF', hexRgb(bg) ? bg : '#E5DED3', .74) } }
@@ -1070,6 +1110,7 @@ export function buildPresentationDoc({
   style = '',
   gaya = '', tema = '',
   accent: accentOverride = '',
+  deckStyle = null,
   brand = null,
   ukuran = 'slide',
   preset = '',
@@ -1094,11 +1135,18 @@ export function buildPresentationDoc({
   const hint = gaya || style
   const ad = buildArtDirection({ brief: `${judul} ${subtitle} presentation deck`, style: hint || DECK_THEMES[tema]?.lens, format: ukuran, w: W, h: H, brand })
   const themeId = tema || (Object.hasOwn(DECK_THEMES, hint) ? hint : themeForLens(ad.direction))
-  const theme = DECK_THEMES[themeId]
-  const accentRgb = accentOverride ? hexRgb(accentOverride) : null
+  const direction = normalizeDirection(deckStyle?.direction) ||
+    (slides.some(s=>Array.isArray(s.sketches) && s.sketches.length) ? normalizeDirection({motif:'fold'}) : null)
+  const branded = Boolean(brand?.colors && Object.values(brand.colors).some(c=>typeof c==='string' && hexRgb(c)))
+  const theme = projectTheme(DECK_THEMES[themeId],branded ? null : direction)
+  const accentRgb = hexRgb(deckStyle?.accent) || hexRgb(accentOverride)
   const customAccent = accentRgb ? '#' + accentRgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase() : null
   const effectiveTheme = customAccent ? { ...theme, accent: customAccent } : theme
-  const fonts = brand?.fonts ? ad.fonts[0] : { display: theme.display, body: 'Arial', mono: 'Consolas' }
+  const brandFonts=brand?.fonts || {}
+  const display=deckStyle?.sans ? 'Arial' : direction ? (direction.typeface==='serif'?'Georgia':'Arial') : theme.display
+  const fonts = {display:brandFonts.display || brandFonts.body || display,
+    body:brandFonts.body || 'Arial',mono:brandFonts.mono || brandFonts.body || 'Consolas'}
+  const kit=branded ? kitPalette(brand.colors,effectiveTheme) : null
   const radius = brand?.style?.radius ?? (ad.direction === 'brutalism' ? 0 : ad.direction === 'swiss-editorial' || ad.direction === 'luxury-minimalism' ? 4 : 14)
   const strokeW = brand?.style?.strokeWidth ?? (ad.direction === 'brutalism' ? 3.5 : 1)
   const grid = scaleSystem(W, H, ad.direction === 'luxury-minimalism' ? 0.095 : 0.07)
@@ -1112,6 +1160,11 @@ export function buildPresentationDoc({
     [judul, ...slides.map(s=>s?.heading)].join(' '))) ? 'id-ID' : 'en-US'
   const subject = deckSubject([judul,subtitle,slides[0]?.heading,slides[0]?.body,slides[0]?.eyebrow].join(' '))
   const coverSeed = printTheme(String(judul)).seed
+  const opening=slides[0]
+  let usedStudy=false
+  let previousSpread
+  const compositions=[]
+  const trials=[]
 
   slides.forEach((sl, idx) => {
     const pfx = `s${idx + 1}`
@@ -1120,14 +1173,18 @@ export function buildPresentationDoc({
     const dark = ['cover', 'quote', 'divider', 'closing'].includes(type) || (type === 'showcase' && Boolean(sl.imageSrc)) || (!sl.type && type === 'narrative' && (idx === 0 || idx === slides.length - 1))
     const plate = type === 'cover' && !sl.imageSrc && !sl.reserveCover && sl.illustration !== false &&
       !sl.coverSeries && (sl.illustration ? deckSubject(String(sl.illustration)) : subject)
-    const basePalette = brand?.colors && !tema ? ad.palette : pagePalette(effectiveTheme, dark && plate !== 'print')
+    const specificIllustration = plate || (type==='cover' && sl.illustration &&
+      (subjectArt(String(sl.illustration)) || printTheme(String(sl.illustration)).coffee))
+    const darkPage=direction && type==='cover' ? direction.tone==='dark' : dark && plate!=='print'
+    const inferred = kit || pagePalette(effectiveTheme, darkPage)
+    const basePalette = directedPalette(deckStyle,inferred)
     const palette = customAccent ? { ...basePalette, accent: customAccent } : basePalette
     const accent = palette.accent, rule = palette.rule || palette.muted
     const inkAccent = ensureTextContrast(ensureTextContrast(accent, palette.surface || palette.bg, 4.7), palette.bg, 4.7)
     const vizTheme = { ...palette, accentInk: inkAccent, displayFont: fonts.display, bodyFont: fonts.body, monoFont: fonts.mono }
-    const branded = brand?.colors && !tema
-    const cinematic = dark && !plate && (!branded || contrastInk(palette.bg) === '#FFFFFF')
-    const bg = cinematic ? { warna: [branded ? tint(palette.bg, '#000000', .5) : DECK_SHADOWS[themeId], palette.bg], sudut: 128 } : palette.bg
+    const cinematic = (!direction || type==='showcase' || type==='cover' && sl.imageSrc) &&
+      basePalette===inferred && darkPage && !plate && !branded
+    const bg = cinematic ? { warna: [direction?.ink ? tint(palette.bg, '#000000', .5) : DECK_SHADOWS[themeId], palette.bg], sudut: 128 } : palette.bg
     const cardInk = ensureTextContrast(palette.text, '#FFFFFF')
     const cardAccent = ensureTextContrast(accent, '#FFFFFF')
     const els = []
@@ -1159,10 +1216,46 @@ export function buildPresentationDoc({
       els.push({ id: `${pfx}_hr`, tipe: 'kotak', x: mx, y: bodyTop - 22, w: 96, h: 4, fill: accent, radius: 0 })
     }
 
-    if (artDirected) {
-      const result=composePhotoCover(sl,{...page,W,logoSrc,judul,author,date,subtitle})
+    const coverContext={...page,W,logoSrc,judul,author,date,subtitle}
+    let composition=type
+    let spread
+    if (direction && !sl.imageSrc && !sl.reserveCover) {
+      let items
+      if (type==='narrative' || type==='agenda') items=sl.bullets?.map(normalizeCardItem)
+      if (type==='bento' && !opening?.imageSrc && !printItems(numbers||[]) &&
+          numbers?.every(c=>!c.status && !/\d/.test(c.value||''))) {
+        items=numbers.map(c=>({title:c.value||c.title||c.label,
+          detail:[c.value && (c.title||c.label),c.detail||c.body].filter(Boolean).join(' · ')}))
+      }
+      const steps=(type==='timeline'||type==='diagram') && sl.direction!=='vertical' && (sl.nodes||sl.steps)
+      const subjects=items || (steps && steps.map(n=>typeof n==='string'?{title:n}:n))
+      if(subjects)spread=illustratedPage(els,sl,page,subjects,direction,previousSpread)
+      // The host may compare both arrangements on the same preview sheet.
+      // Keep only geometry, in layer order. Never copy text or image assets.
+      if(spread && idx>0 && deckStyle?.proofLayouts===true && subjects.length<=3 && trials.length<3){
+        const alternate=[]
+        const target=spread==='illustrated-list'?{placement:'base',energy:.8}:{placement:'left',energy:.32}
+        const name=illustratedPage(alternate,sl,page,subjects,{...direction,...target},null)
+        if(name && name!==spread && alternate.length===els.length &&
+            alternate.every((e,i)=>e.tipe===els[i].tipe && e.teks===els[i].teks && e.d===els[i].d)){
+          trials.push({index:idx,name,boxes:alternate.map(({x,y,w,h,ukuran,slotHeight})=>({x,y,w,h,ukuran,slotHeight}))})
+        }
+      }
+      if(items && !spread)spread=projectSpread(els,sl,page,items,direction,coverSeed,previousSpread)
+    }
+    if (spread) {
+      composition=previousSpread=spread
+    } else if (artDirected) {
+      const preferred=direction?.placementSource && ({left:'folio',right:'split',base:'panorama'})[direction.placement]
+      const photoLayout=direction?.placementSource==='user' ? preferred : sl.photoLayout||preferred
+      const result=composePhotoCover({...sl,photoLayout},coverContext)
+      composition=result.layout
       els.push(...result.elements)
       if(idx===0)coverReview={artboard:'a1',width:W,height:H,layout:result.layout,candidates:result.options}
+    } else if (direction && type==='cover' && !sl.imageSrc && !sl.reserveCover &&
+        !sl.coverSeries && !(specificIllustration && direction.preferIllustration && !sl.sketches?.length) &&
+        projectOpening(els,sl,coverContext,direction,coverSeed)) {
+      composition=direction.motif==='none'?'type':direction.placement
     } else if (type === 'cover' || type === 'divider') {
       const photo = type === 'cover' && sl.imageSrc
       const mockupFrame = photo && ['browser', 'device'].includes(sl.imageFrame) ? sl.imageFrame : null
@@ -1270,6 +1363,12 @@ export function buildPresentationDoc({
         numbers.every(item => /\d/.test(item?.value) && (item.title || item.label))) {
       pushHeader()
       metricPage(els,sl,page,numbers)
+    } else if (type==='bento' && !usedStudy && opening.imageSrc && opening.imageAspect>0 &&
+        !opening.imageFrame && !opening.protectSubject && !sl.imageSrc && numbers?.length>=2 && numbers.length<=4 &&
+        numbers.every(c=>!c.status && !/\d/.test(c.value||'') && (c.title || c.label))) {
+      pushHeader()
+      featureStudy(els,page,numbers,opening,sl.body)
+      usedStudy=true
     } else if (type === 'bento' || (type === 'stats' && sl.metrics?.length === 4)) {
       pushHeader()
       const gap = 24
@@ -1321,12 +1420,15 @@ export function buildPresentationDoc({
         els.push({ id: `${pfx}_note`, tipe: 'teks', x: mx, y: bodyBottom - 76, w: cw, teks: String(sl.body), font: fonts.body, ukuran: 22, tebal: 400, warna: palette.muted, lh: 1.4 })
       }
     } else if (type === 'chart' && sl.chart) {
-      pushHeader()
+      const plot = direction && ['bar','hbar'].includes(visual) && projectChart(els,sl,page,direction)
+      if (plot) composition='chart-'+direction.placement
+      else pushHeader()
       const hasNote = Boolean(sl.body || (Array.isArray(sl.bullets) && sl.bullets.length))
       const vizW = hasNote ? Math.round(cw * 0.68) : cw
-      const vizEl = buildDataVizElement({ largeLabels:true, locale:language, ...deckChartOptions(sl.chart, { ...vizTheme, fullLabels: true }), type: visual, x: mx, y: bodyTop + 12, w: vizW, h: bodyH - 24 }, { abBg: palette.bg, brand })
+      const plotBox=plot || {x: mx, y: bodyTop + 12, w: vizW, h: bodyH - 24}
+      const vizEl = buildDataVizElement({ largeLabels:true, locale:language, ...deckChartOptions(sl.chart, { ...vizTheme, fullLabels: true }), type: visual, ...plotBox }, { abBg: palette.bg, brand })
       els.push(vizEl)
-      if (hasNote) {
+      if (hasNote && !plot) {
         const rx = mx + vizW + 40, rw = cw - vizW - 40
         const noteKids = [
           { tipe: 'kotak', w: 88, h: 6, lebar:'tetap', fill:inkAccent, dekoratif:true }
@@ -1345,7 +1447,10 @@ export function buildPresentationDoc({
     } else if (type === 'table' && sl.table) {
       pushHeader()
       const note = [sl.body,...(sl.bullets||[])].map(slideText).filter(Boolean).join(' · ')
-      els.push(buildDataVizElement({ type: 'table', theme: vizTheme, ...sl.table, largeLabels:true, x: mx, y: bodyTop + 12, w: cw, h:bodyH-(note?138:36) }, { abBg: palette.bg, brand }))
+      const height=bodyH-(note?138:36)
+      const table=buildDataVizElement({ type: 'table', theme: vizTheme, ...sl.table, largeLabels:true, x: mx, y: bodyTop + 12, w: cw, h:height }, { abBg: palette.bg, brand })
+      fitTableRows(table,height)
+      els.push(table)
       if (note) els.push({tipe:'teks',x:mx,y:bodyBottom-90,w:cw,teks:note,font:fonts.body,ukuran:27,warna:palette.muted,lh:1.25})
     } else if ((type === 'timeline' || type === 'diagram') && (sl.nodes || sl.steps)) {
       pushHeader()
@@ -1649,14 +1754,37 @@ export function buildPresentationDoc({
       }
     } else if (type === 'quote') {
       statementPage(els,sl,page)
+    } else if (type==='closing' && direction && !logoSrc && !sl.imageSrc && !sl.contact && !author &&
+        !(direction.preferIllustration && subject) && direction.placement!=='left' &&
+        projectClose(els,sl,{...page,W,judul},direction,coverSeed)) {
+      composition=direction.placement==='base'?'closing-base':'closing-left'
     } else if (type === 'closing') {
       const copyW = Math.round(cw * .64), panelX = mx + copyW + 60, panelW = W - mx - panelX
       const size=Math.min(panelW,Math.round(H*.58))
+      const details=String(sl.contact||'').split(' · ').filter(Boolean)
+      const useSchedule=!sl.imageSrc && details.length>=2 && details.length<=4 &&
+        /\d{1,2} \p{L}+ \d{4}/u.test(details[0]) && details.every(t=>t.length<=52)
       if (sl.imageSrc && sl.detailCrop && Number.isFinite(sl.imageAspect) && sl.imageAspect>0) {
         const width=W-panelX
         els.push({id:pfx+'_img',tipe:'gambar',nama:'Detail foto',x:panelX,y:0,w:width,h:H,
           src:sl.imageSrc,fit:'cover',dekoratif:true,
           photo:{aspect:sl.imageAspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.75,zoom:1.65}})
+      } else if (useSchedule) {
+        schedulePanel(els,page,panelX,W-panelX,details,contrastInk(accent))
+      } else if (direction && !(direction.preferIllustration && ['print','record','reuse','water'].includes(subject))) {
+        const box={x:panelX,y:(H-size)/2,w:size,h:size}
+        const sketch=direction.motif!=='none' && readSketch(sl.sketches?.[0],slideText(sl.heading)+' '+slideText(sl.body))
+        if(sketch)drawSubject(els,box,palette,sketch)
+        else projectMark(els,box,palette,direction,coverSeed,true)
+      } else if (deckStyle?.italic && deckStyle?.accent) {
+        // Offset lanes echo the slant of the headline without covering the copy.
+        const unit=(W-panelX)/10, stroke=Math.floor(unit*1.5)
+        for(let i=0;i<3;i++){
+          const h=Math.round(H*(.72+.08*i)), run=Math.floor(h/H*5*unit)
+          els.push({tipe:'path',nama:'Lintasan '+(i+1),
+            x:Math.floor(panelX+i*2*unit),y:H-h,w:run+stroke,h,
+            vb:[run+stroke,h],d:`M0 ${h}L${run} 0H${run+stroke}L${stroke} ${h}Z`,fill:accent,dekoratif:true})
+        }
       } else if (subject==='print' || subject==='record' || subject==='reuse' || subject==='water') {
         deckPlate(els,{x:panelX,y:my,w:panelW,h:H-2*my},subject==='print'?'tote':subject,vizTheme,coverSeed)
       } else {
@@ -1667,12 +1795,14 @@ export function buildPresentationDoc({
       if (logoSrc) els.push({ id: `${pfx}_logo`, tipe: 'gambar', x: mx, y: my + 24, w: 92, h: 92, src: logoSrc, fit: 'contain' })
       const top=logoSrc ? my+145 : my+50
       if (sl.eyebrow) els.push({tipe:'teks',nama:'Closing badge',x:mx,y:top,w:copyW,teks:slideText(sl.eyebrow),font:fonts.mono,ukuran:24,tebal:700,kapital:true,spasi:2,warna:inkAccent})
-      els.push({ id: `${pfx}_ch`, tipe: 'teks', x: mx, y: top+(sl.eyebrow?80:26), w: copyW, teks: slideText(sl.heading || judul), font: fonts.display, ukuran: 100, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
+      const title=slideText(sl.heading || judul)
+      const titleW=useSchedule && title.length<=28 ? Math.round(copyW*.84) : copyW
+      els.push({ id: `${pfx}_ch`, tipe: 'teks', x: mx, y: top+(sl.eyebrow?80:26), w: titleW, teks: title, font: fonts.display, ukuran: 100, tebal: 800, warna: palette.text, lh: 1.04, spasi: -2 })
       const support=[sl.body,...(sl.bullets||[])].map(slideText).filter(Boolean).join(' · ')
       if (support) els.push({ id: `${pfx}_cb`, tipe: 'teks', x: mx, y: Math.round(H * .62), w: copyW, teks: support, font: fonts.body, ukuran: 36, tebal: 400, warna: palette.text, lh: 1.3 })
       const ctaY = H - my - 116
       els.push({ tipe: 'kotak', nama: 'Closing CTA rail', x: mx, y: ctaY, w: copyW, h: 2, fill: accent })
-      if (sl.contact || author) els.push({ id: `${pfx}_cc`, tipe: 'teks', x: mx, y: ctaY + 26, w: copyW, teks: String(sl.contact || author), font: fonts.mono, ukuran: 22, tebal: 600, warna: accent, lh: 1.3 })
+      if (!useSchedule && (sl.contact || author)) els.push({ id: `${pfx}_cc`, tipe: 'teks', x: mx, y: ctaY + 26, w: copyW, teks: String(sl.contact || author), font: fonts.mono, ukuran: sl.contact?28:22, tebal: 600, warna: inkAccent, lh: 1.3 })
     } else if (type==='narrative' && sl.bullets?.length && (sl.heading || sl.body)) {
       narrativePage(els,sl,page,sl.bullets.map(normalizeCardItem))
     } else {
@@ -1713,6 +1843,10 @@ export function buildPresentationDoc({
       const photo=els.find(e=>e.tipe==='gambar' && e.src===sl.imageSrc)
       if(photo)photo.photo={aspect:sl.imageAspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.5}
     }
+    if (deckStyle?.italic===true) for(const e of els) {
+      if(e.tipe==='teks' && e.teks===String(sl.heading||judul)) e.miring=true
+    }
+    if (direction) compositions.push(composition)
     artboards.push({
       id: `a${idx + 1}`,
       nama: String(sl.name || sl.heading || `Slide ${idx + 1}`).slice(0, 48),
@@ -1727,10 +1861,15 @@ export function buildPresentationDoc({
     })
   })
 
-  const docTokens = mergeTokens(
-    TOKEN_PRESETS[themeId] || TOKEN_PRESETS['studio-light'],
-    customAccent ? { colors: { accent: customAccent, accentInk: contrastInk(customAccent) } } : null
-  )
+  const overrides={}
+  if (kit || direction && (theme!==DECK_THEMES[themeId] || deckStyle?.bg || deckStyle?.text)) {
+    const base=directedPalette(deckStyle,kit || pagePalette(effectiveTheme,false))
+    const accent=customAccent || base.accent
+    overrides.colors={bg:base.bg,ink:base.text,body:base.text,muted:base.muted,surface:base.surface,
+      border:base.rule,accent,accentInk:contrastInk(accent)}
+  } else if(customAccent) overrides.colors={accent:customAccent,accentInk:contrastInk(customAccent)}
+  if (brand || direction) overrides.fonts=fonts
+  const docTokens = mergeTokens(TOKEN_PRESETS[themeId] || TOKEN_PRESETS['studio-light'],overrides)
   const doc = normalisasi({ versi: 1, judul, tema: themeId, tokens: docTokens, ...(brand ? { brand: brand.id } : {}), artboards })
   for(const [i,ab] of doc.artboards.entries()) {
     if (ab.elemen.some(e => e.tipe==='teks' && hasBrokenCopy(e.teks))) {
@@ -1738,6 +1877,10 @@ export function buildPresentationDoc({
     }
   }
   fitDeckText(doc)
+  const corrected=proofDeck(doc)
+  if(corrected)doc.meta={...doc.meta,proof:{contrast:corrected}}
   if(coverReview)doc.meta={...doc.meta,coverReview}
+  if(trials.length)doc.meta={...doc.meta,layoutTrials:trials}
+  if(direction)doc.meta={...doc.meta,direction:{...direction,compositions}}
   return { doc, tema: themeId, direction: ad.direction, slideCount: artboards.length }
 }
