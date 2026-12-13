@@ -3,6 +3,12 @@
 All notable changes to **Kanvas Studio** are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.13.1]
+
+- Keep protected portraits and full-body photos in frame across all cover alternatives and PowerPoint export.
+- Preserve longer point lists and status labels. Separate layout scoring, page count and content checks in the editor.
+- Bind requested cover and closing illustrations to the intended page without adding an instruction to the visible text.
+
 ## [0.13.0]
 
 - Compose slides around the subject, audience and reference. Combine editable motifs, title placement, typography, palette and visual rhythm across the deck.

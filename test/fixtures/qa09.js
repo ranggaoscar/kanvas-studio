@@ -88,6 +88,7 @@ async function run(){
   changed.click()
   const menu=await find('.kv-qmenu')
   verify(menu.textContent.includes('3 dari 1') && menu.textContent.includes('QA visual'),'Visual and brief QA must be separate')
+  verify(menu.textContent.includes('Isi ·') && menu.textContent.includes('Jumlah halaman ·'),'Do not pass off layout QA as fact verification')
   changed.click()
   await wait()
   const sample=window.coverSeed

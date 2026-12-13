@@ -11,7 +11,7 @@ export function composePhotoCover(sl,ctx) {
   const image={aspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.5}
   const edge=Math.round(W*(aspect>1.25 ? .395 : .49))
   const gutter=Math.ceil(cw*.036)
-  const protectHeight = sl.protectSubject === true
+  const protect = sl.protectSubject === true
   const layouts=[
     {name:'split', frame:[edge,0,W-edge,H], copy:[mx,my,edge-mx-gutter,H-2*my]},
     {name:'folio', frame:[mx,my,Math.round(cw*.54),H-2*my],copy:[mx+Math.round(cw*.54)+gutter,my,cw-Math.round(cw*.54)-gutter,H-2*my]},
@@ -19,11 +19,20 @@ export function composePhotoCover(sl,ctx) {
   ]
   const candidates=layouts.map(layout=>{
     const els=[]
-    const [x,y,w,h]=layout.frame
+    let [x,y,w,h]=layout.frame
     const [tx,ty,tw,th]=layout.copy
     const wide=layout.name==='panorama'
     const rect=photoRect(image,w,h)
     const retained=w*h/(rect.width*rect.height)
+    // A focal point cannot tell us where a head or a foot ends. Inscribe the
+    // original photo in every candidate, including manually selected variants.
+    if (protect) {
+      const width=Math.min(w,h*aspect), height=Math.min(h,w/aspect)
+      x+=Math.round((w-width)/2)
+      y+=Math.round((h-height)/2)
+      w=Math.max(1,Math.floor(width))
+      h=Math.max(1,Math.floor(height))
+    }
     const text=(suffix,copy,xx,yy,ww,hh,font,size,weight,color,lh=1.12)=>{
       const e={id:pfx+'_'+suffix,tipe:'teks',x:Math.round(xx),y:Math.round(yy),w:Math.floor(ww),teks:copy,
         font,ukuran:Math.floor(size),tebal:weight,warna:color,lh}
@@ -37,7 +46,7 @@ export function composePhotoCover(sl,ctx) {
       els.push(e)
       return e
     }
-    els.push({id:pfx+'_img',tipe:'gambar',nama:'Foto utama',x,y,w,h,src:sl.imageSrc,fit:'cover',photo:{...image},dekoratif:true})
+    els.push({id:pfx+'_img',tipe:'gambar',nama:'Foto utama',x,y,w,h,src:sl.imageSrc,fit:protect?'contain':'cover',photo:{...image},dekoratif:true})
     if(logoSrc)els.push({id:pfx+'_logo',tipe:'gambar',nama:'Logo',x:tx,y:ty,w:68,h:68,src:logoSrc,fit:'contain'})
     const eyeX=tx+(logoSrc?96:0)
     if (sl.eyebrow) text('ey',String(sl.eyebrow),eyeX,ty+(logoSrc?12:0),tw-(eyeX-tx),50,f.mono,21,700,ink)
@@ -59,16 +68,14 @@ export function composePhotoCover(sl,ctx) {
     const fit=Math.min(1,main.ukuran/95,desc?desc.ukuran/31:1)
     const preference=layout.name===sl.photoLayout ? 22:0
     const rhythm=wide&&aspect>=1.9 ? 12 : layout.name==='split'?4:layout.name==='folio'&&aspect<.9?10:0
-    // A high score for text alone cannot compensate for losing a person's head.
-    // Rank by vertical loss, even when the planner suggested a wide strip.
-    const cropRisk=protectHeight ? Math.round(100*(1-h/rect.height)) : 0
-    const score=45*retained+42*fit+13*(w*h/(W*H))+rhythm+preference - cropRisk*2
-    return {name:layout.name,els,retained:Math.round(100*retained),score:Math.round(score),headline:main.ukuran,cropRisk}
+    // Rank protected variants by how much of the slot they fill, not by crop.
+    const score=(protect?90:45)*retained+42*fit+13*(w*h/(W*H))+rhythm+preference
+    return {name:layout.name,els,retained:protect?100:Math.round(100*retained),score:Math.round(score),headline:main.ukuran}
   })
   candidates.sort((a,b)=>b.score-a.score)
   const chosen=candidates[0]
-  return {elements:chosen.els,layout:chosen.name,options:candidates.map(({name,score,retained,headline,els,cropRisk})=>({
-    name,score,retained,headline,...(protectHeight ? {cropRisk} : {}),
+  return {elements:chosen.els,layout:chosen.name,options:candidates.map(({name,score,retained,headline,els})=>({
+    name,score,retained,headline,...(protect ? {cropRisk:0} : {}),
     boxes:els.map(({id,tipe,x,y,w,h,ukuran})=>({id,tipe,x,y,w,h,ukuran}))
   }))}
 }

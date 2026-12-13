@@ -2,7 +2,7 @@
 import { layoutTeksServer } from './layout.js'
 import { deckPlate } from './deck-art.js'
 import { projectMark } from './project-art.js'
-import { subjectDrawing, readSketch, drawSubject } from './slide-art.js'
+import { subjectDrawing, pageDrawing, drawSubject } from './slide-art.js'
 
 export function slideText(value) {
   if (value == null) return ''
@@ -79,7 +79,7 @@ export function projectOpening(out,sl,ctx,dir,seed) {
     const size=bottom?H-edge:side
     const rect=wide?{x:0,y:edge,w:W,h:size}:{
       x:bottom?(W-size)/2:left?mx:W-mx-size,y:bottom?edge:(H-size)/2,w:size,h:size}
-    const art=readSketch(sl.sketches?.[0],heading+' '+sub)
+    const art=pageDrawing(sl,heading+' '+sub)
     if(art)drawSubject(out,rect,p,art)
     else projectMark(out,rect,p,dir,seed)
   }
@@ -258,7 +258,7 @@ export function projectClose(out,sl,ctx,dir,seed) {
   const landscape=['wave','terrain'].includes(dir.motif)
   const art=wide?(landscape?{x:0,y:edge,w:W,h:H-edge}:{x:(W-H+edge)/2,y:edge,w:H-edge,h:H-edge}):
     {x:mx,y:(H-size)/2,w:size,h:size}
-  const illustration=dir.motif!=='none' && readSketch(sl.sketches?.[0],slideText(sl.heading)+' '+body)
+  const illustration=dir.motif!=='none' && pageDrawing(sl,slideText(sl.heading)+' '+body)
   if(illustration)drawSubject(out,art,p,illustration)
   else projectMark(out,art,p,dir,seed,true)
   out.push(...layers)

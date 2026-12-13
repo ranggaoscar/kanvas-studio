@@ -14,7 +14,7 @@ import { deckSubject, deckPlate } from './deck-art.js'
 import { composePhotoCover } from './photo-composition.js'
 import { normalizeDirection } from './deck-direction.js'
 import { projectMark } from './project-art.js'
-import { readSketch, drawSubject } from './slide-art.js'
+import { pageDrawing, drawSubject } from './slide-art.js'
 export { sketchHint, readSketch } from './slide-art.js'
 import { proofDeck } from './deck-proof.js'
 export { proposeRepairs, improvedProof } from './deck-proof.js'
@@ -841,7 +841,7 @@ function normalizeStatusTag(raw) {
   if (['CRITICAL', 'FAIL', 'ERROR'].includes(s)) return 'CRITICAL'
   if (['WARNING', 'WARN'].includes(s)) return 'WARNING'
   if (['PASS', 'OK'].includes(s)) return 'PASS'
-  return s.slice(0, 14)
+  return s
 }
 
 function normalizeCardItem(raw) {
@@ -1253,7 +1253,7 @@ export function buildPresentationDoc({
       els.push(...result.elements)
       if(idx===0)coverReview={artboard:'a1',width:W,height:H,layout:result.layout,candidates:result.options}
     } else if (direction && type==='cover' && !sl.imageSrc && !sl.reserveCover &&
-        !sl.coverSeries && !(specificIllustration && direction.preferIllustration && !sl.sketches?.length) &&
+        !sl.coverSeries && !(specificIllustration && direction.preferIllustration && !sl.sketches?.length && !sl.artCue) &&
         projectOpening(els,sl,coverContext,direction,coverSeed)) {
       composition=direction.motif==='none'?'type':direction.placement
     } else if (type === 'cover' || type === 'divider') {
@@ -1434,7 +1434,7 @@ export function buildPresentationDoc({
           { tipe: 'kotak', w: 88, h: 6, lebar:'tetap', fill:inkAccent, dekoratif:true }
         ]
         if (sl.body) noteKids.push({ tipe: 'teks', teks: slideText(sl.body), font: fonts.display, ukuran: sl.bullets?.length ? 28 : 38, tebal: 700, warna: palette.text, lh: 1.23 })
-        for (const b of (sl.bullets || []).slice(0, 4)) {
+        for (const b of sl.bullets || []) {
           noteKids.push({ tipe: 'teks', teks: slideText(b), font: fonts.body, ukuran: 25, tebal: 500, warna: palette.muted, lh: 1.28 })
         }
         els.push({
@@ -1484,7 +1484,7 @@ export function buildPresentationDoc({
         font: fonts.display, ukuran: Math.max(34, size), tebal: 800, warna: inkAccent, lh: 1.05, spasi: -2 })
       els.push({ tipe: 'teks', nama: 'Periode', x: mx, y: statY + 250, w: statW, teks: String(sl.statLabel || ''),
         font: fonts.mono, ukuran: 30, warna: palette.text, tebal: 600, lh: 1.2 })
-      const facts = [sl.body, ...(sl.bullets || [])].filter(Boolean).slice(0, 4)
+      const facts = [sl.body, ...(sl.bullets || [])].filter(Boolean)
       const row = Math.min(186, Math.floor((bodyH - 62) / Math.max(1, facts.length)))
       const first = bodyTop + Math.round((bodyH - facts.length * row) * .43)
       facts.forEach((fact, i) => {
@@ -1514,7 +1514,7 @@ export function buildPresentationDoc({
       const leftInnerW = leftW - pad * 2, rightInnerW = rightW - pad * 2
       const cardMuted = ensureTextContrast(palette.muted, '#FFFFFF', 4.7)
       const cardDivider = tint('#FFFFFF', hexRgb(palette.bg) ? palette.bg : '#E2E8F0', 0.85)
-      const bulletList = (Array.isArray(sl.bullets) ? sl.bullets : Array.isArray(sl.items) ? sl.items : []).slice(0, 4)
+      const bulletList = Array.isArray(sl.bullets) ? sl.bullets : Array.isArray(sl.items) ? sl.items : []
 
       const leftKids = [
         { tipe: 'kotak', lebar: 'tetap', w: 72, h: 5, fill: accent, radius: 2, dekoratif: true },
@@ -1673,7 +1673,7 @@ export function buildPresentationDoc({
       stack.push({ tipe: 'teks', teks: String(sl.heading || ''), font: fonts.display, ukuran: mockupFrame ? 52 : 60, tebal: 800, warna: palette.text, lh: 1.08, spasi: -1.5 })
       stack.push({ tipe: 'kotak', lebar: 'tetap', w: 88, h: 4, fill: accent, radius: 0, dekoratif: true })
       if (sl.body) stack.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 24, tebal: 400, warna: palette.muted, lh: 1.45 })
-      const shBullets = (sl.bullets || []).slice(0, 4)
+      const shBullets = sl.bullets || []
       if (shBullets.some(b => (b && typeof b === 'object') || STATUS_TAG_RE.test(String(b || '')))) {
         const shRows = buildStructuredCardRows(shBullets, {
           innerW: copyW, fonts, accent,
@@ -1704,9 +1704,9 @@ export function buildPresentationDoc({
       const rightX = mx + leftW + gap, rightW = cw - leftW - gap
       const leftKids = []
       if (sl.body) leftKids.push({ tipe: 'teks', teks: String(sl.body), font: fonts.body, ukuran: 26, tebal: 400, warna: palette.text, lh: 1.45 })
-      const spBullets = (sl.bullets || []).slice(0, 5)
+      const spBullets = sl.bullets || []
       if (spBullets.some(b => (b && typeof b === 'object') || STATUS_TAG_RE.test(String(b || '')))) {
-        const spRows = buildStructuredCardRows(spBullets.slice(0, 4), {
+        const spRows = buildStructuredCardRows(spBullets, {
           innerW: leftW, fonts, accent,
           titleColor: palette.text, detailColor: palette.muted, dividerColor: rule,
           marker: '•', markerColor: inkAccent,
@@ -1762,7 +1762,8 @@ export function buildPresentationDoc({
       const copyW = Math.round(cw * .64), panelX = mx + copyW + 60, panelW = W - mx - panelX
       const size=Math.min(panelW,Math.round(H*.58))
       const details=String(sl.contact||'').split(' · ').filter(Boolean)
-      const useSchedule=!sl.imageSrc && details.length>=2 && details.length<=4 &&
+      const sketch=direction?.motif!=='none' && pageDrawing(sl,slideText(sl.heading)+' '+slideText(sl.body))
+      const useSchedule=!sketch && !sl.imageSrc && details.length>=2 && details.length<=4 &&
         /\d{1,2} \p{L}+ \d{4}/u.test(details[0]) && details.every(t=>t.length<=52)
       if (sl.imageSrc && sl.detailCrop && Number.isFinite(sl.imageAspect) && sl.imageAspect>0) {
         const width=W-panelX
@@ -1771,9 +1772,8 @@ export function buildPresentationDoc({
           photo:{aspect:sl.imageAspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.75,zoom:1.65}})
       } else if (useSchedule) {
         schedulePanel(els,page,panelX,W-panelX,details,contrastInk(accent))
-      } else if (direction && !(direction.preferIllustration && ['print','record','reuse','water'].includes(subject))) {
+      } else if (sketch || direction && !(direction.preferIllustration && ['print','record','reuse','water'].includes(subject))) {
         const box={x:panelX,y:(H-size)/2,w:size,h:size}
-        const sketch=direction.motif!=='none' && readSketch(sl.sketches?.[0],slideText(sl.heading)+' '+slideText(sl.body))
         if(sketch)drawSubject(els,box,palette,sketch)
         else projectMark(els,box,palette,direction,coverSeed,true)
       } else if (deckStyle?.italic && deckStyle?.accent) {
@@ -1842,6 +1842,9 @@ export function buildPresentationDoc({
     if (sl.imageSrc && sl.imageAspect>0 && ['showcase','split'].includes(type) && !sl.imageFrame) {
       const photo=els.find(e=>e.tipe==='gambar' && e.src===sl.imageSrc)
       if(photo)photo.photo={aspect:sl.imageAspect,x:sl.imageFocus?.x??.5,y:sl.imageFocus?.y??.5}
+    }
+    if (sl.protectSubject && sl.imageSrc && !sl.imageFrame) {
+      for(const e of els) if(e.tipe==='gambar' && e.src===sl.imageSrc) e.fit='contain'
     }
     if (deckStyle?.italic===true) for(const e of els) {
       if(e.tipe==='teks' && e.teks===String(sl.heading||judul)) e.miring=true

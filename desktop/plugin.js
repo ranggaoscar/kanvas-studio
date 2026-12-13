@@ -4404,7 +4404,10 @@ function MenuQa({ qa }) {
   return h('div', { className: 'kv-menu kanan kv-qmenu', ref: tempelMenu(true) },
     h('div', { className: 'kv-kmenu-kepala' }, h('b', null, `QA visual · ${qa.skor}/100`), h('span', { className: 'kv-qstat' }, qa.masalah.length ? `${qa.masalah.length} issue(s)` : 'Visual ✓')),
     qa.briefIssues.map(issue => h('p', { key: issue, className: 'kv-qstat', style: { whiteSpace: 'normal', overflowWrap: 'anywhere' } }, '⚠ ' + issue)),
-    !qa.briefIssues.length && S.doc.meta?.brief ? h('p', { style: { fontSize: 12 } }, 'Pemeriksaan brief · ' + (S.doc.meta.brief.facts?.length ? 'angka acuan dan jumlah halaman cocok.' : 'jumlah halaman cocok.')) : null,
+    h('p',{style:{fontSize:12}},'Jumlah halaman · ' + (Number.isInteger(S.doc.meta?.brief?.pages)
+      ? S.doc.artboards.length+' dari '+S.doc.meta.brief.pages+' yang diminta' : 'Tanpa target eksplisit')),
+    h('p',{style:{fontSize:12}},'Isi · ' + (S.doc.meta?.brief?.facts?.length || S.doc.meta?.brief?.title
+      ? 'Pencocokan teks acuan. Periksa kembali makna dan hitungan.' : 'Periksa kembali fakta, satuan, dan kesesuaian gambar.')),
     h('p',{style:{fontSize:12,margin:'4px 0 10px'}},qa.sampled ? 'Kontras dari render · '+qa.sampled+' layer teks. Klik halaman untuk melihatnya.' : 'Pemeriksaan geometri dan warna dasar.'),
     qa.metrik.map(m => h('button', { key: m.id, type:'button', className: 'kv-qmet', style:{width:'100%',cursor:'pointer'}, onClick:()=>{
       const ab=S.doc.artboards.find(a=>a.id===m.id)
@@ -4412,7 +4415,7 @@ function MenuQa({ qa }) {
     } }, h('b', null, m.nama), h('span', null, `${m.skor}/100 · space ~${m.whitespacePct}%${m.minMarginPx != null ? ` · margin ${m.minMarginPx}px` : ''}`))),
     qa.masalah.length ? h('div', { className: 'kv-qsec err' }, h('b', null, 'Issues (fix)'), qa.masalah.map((x, i) => h('p', { key: i }, '✗ ' + x))) : null,
     qa.saran.length ? h('div', { className: 'kv-qsec' }, h('b', null, 'Suggestions'), qa.saran.map((x, i) => h('p', { key: i }, '• ' + x))) : null,
-    !qa.masalah.length && !qa.saran.length ? h('p', { className: 'kv-kmenu-kosong' }, 'Zero overlap, clean margins, strong contrast, and cohesive typography.') : null,
+    !qa.masalah.length && !qa.saran.length ? h('p', { className: 'kv-kmenu-kosong' }, 'Tidak ada masalah tata letak yang terdeteksi.') : null,
     (qa.masalah.length || qa.saran.length) ? h('button', { className: 'kv-kirim', onClick: kirimQa }, 'Send QA fixes to agent') : null)
 }
 
@@ -4603,7 +4606,7 @@ function Atas({ diPane } = {}) {
       '🎨', h('span', { className: 'kv-lbl' }, br ? ` ${br.name.slice(0, 12)}` : ' Brand')),
       S.menu === 'brand' ? h(MenuBrand) : null),
     h('div', { className: 'kv-dd' }, h('button', { className: 'kv-qa ' + qaCls, title: 'Live Visual QA Score & Inspector', onClick: () => { S.menu = S.menu === 'qa' ? null : 'qa'; emit() } },
-      qa.briefIssues.length ? '⚠ Cek brief' : (qa.masalah.length ? '⚠ ' : '✓ ') + 'QA visual ' + qa.skor),
+      qa.briefIssues.length ? '⚠ Cek brief' : (qa.masalah.length ? '⚠ ' : '') + 'Tata letak ' + qa.skor),
       S.menu === 'qa' ? h(MenuQa, { qa }) : null),
     h('button', { className: 'kv-ghost kv-ic', title: S.tema === 'terang' ? 'Dark theme' : 'Light theme', onClick: () => { S.tema = S.tema === 'terang' ? 'gelap' : 'terang'; S.ctx.storage.set('tema', S.tema); emit() } }, S.tema === 'terang' ? '☾' : '☀'),
     h('button', { className: 'kv-ghost', onClick: () => { S.present = Math.max(0, S.doc.artboards.findIndex(a => a.id === S.ab)); emit() } }, '▶', h('span', { className: 'kv-lbl' }, ' Present')),
