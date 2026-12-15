@@ -14,6 +14,8 @@ Kanvas Studio is an **agent-native visual design engine** — not just another t
 
 **100% free, MIT open-source, and local-first — zero paywalls, zero subscriptions, zero premium tiers, zero cloud lock-in.** Funded strictly through voluntary community sponsorship and donations.
 
+Prefer to try the hosted editor without installing anything? [Kanvas Studio Cloud](https://kanvasstudio.biz.id/) offers an Indonesian workspace, [reports from Excel](https://kanvasstudio.biz.id/buat-laporan-bisnis-ai#contoh-h) and [editable PowerPoint presentations](https://kanvasstudio.biz.id/buat-presentasi-ai#contoh-h). Cloud AI usage is billed in credits via QRIS. The MIT-licensed local engine remains free to use.
+
 [Quick Start](#quick-start) · [Local Chat (BYOK / Ollama)](#standalone-local-chat-byok--ollama) · [Hermes Desktop](#use-inside-hermes-desktop) · [Standalone MCP](#use-locally-without-hermes-mcp) · [Design Intelligence](#design-intelligence) · [MCP Tools (23)](#agent-mcp-tools) · [Roadmap](#roadmap) · [Support Kanvas Studio](#support-kanvas-studio)
 
 ---
